@@ -3560,7 +3560,6 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
       );
     }
   }
-```
   // =====================================================================
 // PART 3 OF 3: JPs, RETURNS/ALARMS, STORE SEARCH, ITEM DETAIL, SETTINGS & BUILD
 // =====================================================================
@@ -6746,4 +6745,3 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
     return _buildSettingsScreen();
   }
 }
-```
