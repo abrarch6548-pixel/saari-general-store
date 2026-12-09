@@ -1,7 +1,7 @@
 name: saari_store
 description: "SAARI General Store Management App"
 publish_to: "none"
-version: 1.0.0+1
+version: 1.1.0+2
 
 environment:
   sdk: ">=3.0.0 <4.0.0"
@@ -13,6 +13,9 @@ dependencies:
   intl: ^0.19.0
   path_provider: ^2.1.2
   uuid: ^4.3.3
+  excel: ^4.0.6
+  pdf: ">=3.10.8 <3.12.0"
+  file_picker: ">=8.0.0 <9.0.0"
 
 dev_dependencies:
   flutter_test:
