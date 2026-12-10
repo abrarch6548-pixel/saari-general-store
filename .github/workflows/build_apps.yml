@@ -6,6 +6,7 @@ on:
   workflow_dispatch:
 
 jobs:
+  # 1. Android Mobile APK Build (Already Passing!)
   build-apk:
     name: Build Android APK
     runs-on: ubuntu-latest
@@ -21,14 +22,25 @@ jobs:
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.22.x'
           channel: 'stable'
 
-      - name: Generate Android Files
+      - name: Generate Android Files & Icon
         run: |
           flutter create . --project-name saari_store --platforms=android --org com.saari.store
-          sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <application|' android/app/src/main/AndroidManifest.xml
-          flutter create . --project-name saari_store --platforms=android --org com.saari.store
+          python3 -c "
+          from PIL import Image, ImageDraw
+          import os
+          sizes = {'mipmap-mdpi': 48, 'mipmap-hdpi': 72, 'mipmap-xhdpi': 96, 'mipmap-xxhdpi': 144, 'mipmap-xxxhdpi': 192}
+          for folder, sz in sizes.items():
+              img = Image.new('RGBA', (sz, sz), color=(11, 37, 69, 255))
+              draw = ImageDraw.Draw(img)
+              draw.rounded_rectangle([(sz*0.08, sz*0.08), (sz*0.92, sz*0.92)], radius=sz*0.2, outline=(242, 95, 34, 255), width=int(sz*0.05))
+              draw.rectangle([(sz*0.25, sz*0.35), (sz*0.75, sz*0.75)], fill=(242, 95, 34, 255))
+              draw.rectangle([(sz*0.35, sz*0.45), (sz*0.65, sz*0.75)], fill=(255, 255, 255, 255))
+              p = f'android/app/src/main/res/{folder}'
+              os.makedirs(p, exist_ok=True)
+              img.save(f'{p}/ic_launcher.png')
+          "
 
       - name: Install Packages
         run: flutter pub get
@@ -42,30 +54,36 @@ jobs:
           name: saari-store-mobile-apk
           path: build/app/outputs/flutter-apk/app-release.apk
 
+  # 2. Windows PC ZIP Build (Fixed unzip error)
   build-windows:
     name: Build Windows PC ZIP
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          flutter-version: '3.22.x'
-          channel: 'stable'
+      - name: Setup MSVC C++ Compiler
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Set up Flutter (Direct Git Setup)
+        shell: pwsh
+        run: |
+          git clone --depth 1 -b stable https://github.com/flutter/flutter.git $env:RUNNER_TEMP\flutter
+          Add-Content $env:GITHUB_PATH "$env:RUNNER_TEMP\flutter\bin"
+
+      - name: Enable Windows Desktop
+        shell: pwsh
+        run: flutter config --enable-windows-desktop
 
       - name: Generate Windows Files
-        run: |
-          flutter config --enable-windows-desktop
-          flutter create . --project-name saari_store --platforms=windows
+        shell: pwsh
+        run: flutter create . --project-name saari_store --platforms=windows
 
       - name: Install Packages
+        shell: pwsh
         run: flutter pub get
 
       - name: Build Windows App
-        env:
-          CMAKE_GENERATOR: "Visual Studio 17 2022"
-          CMAKE_GENERATOR_PLATFORM: "x64"
+        shell: pwsh
         run: flutter build windows --release
 
       - name: Compress to ZIP
