@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 jobs:
-  # 1. Android Mobile APK Build (minSdk 21 Fix)
+  # 1. Android Mobile APK Build
   build-apk:
     name: Build Android APK
     runs-on: ubuntu-latest
@@ -24,12 +24,8 @@ jobs:
         with:
           channel: 'stable'
 
-      - name: Generate Android Files & Set minSdk 21
-        run: |
-          flutter create . --project-name saari_store --platforms=android --org com.saari.store
-          find android -type f \( -name "build.gradle" -o -name "build.gradle.kts" \) -exec sed -i 's/minSdkVersion.*/minSdkVersion 21/g' {} +
-          find android -type f \( -name "build.gradle" -o -name "build.gradle.kts" \) -exec sed -i 's/minSdk = .*/minSdk = 21/g' {} +
-          echo "flutter.minSdkVersion=21" >> android/local.properties
+      - name: Generate Android Files
+        run: flutter create . --project-name saari_store --platforms=android --org com.saari.store
 
       - name: Install Packages
         run: flutter pub get
