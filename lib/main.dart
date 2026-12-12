@@ -145,13 +145,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
   String _cloudStoreId = 'saari_general_store';
   String _lastSyncStatus = 'Not Synced';
   bool _isSyncing = false;
-```
 
----
-
-### PART 2 OF 5 (Part 1 ke neechay yahan se paste karein)
-
-```dart
 // =====================================================================
 // PART 2 OF 5: STATE PERSISTENCE, CLOUD SYNC & LOGIN GATEWAY
 // =====================================================================
@@ -598,13 +592,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
       ),
     );
   }
-```
 
----
-
-### PART 3 OF 5 (Part 2 ke neechay yahan se paste karein)
-
-```dart
 // =====================================================================
 // PART 3 OF 5: STORE REQUISITIONS & STORE ITEMS / STOCK BALANCE
 // =====================================================================
@@ -1139,13 +1127,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
       if (mounted) showDialog(context: context, builder: (ctx) => AlertDialog(title: const Text('PDF Exported'), content: SelectableText(file.path), actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('OK'))]));
     }
   }
-```
 
----
-
-### PART 4 OF 5 (Part 3 ke neechay yahan se paste karein)
-
-```dart
 // =====================================================================
 // PART 4 OF 5: JP APPROVAL, DIRECT ISSUE & PROFILE LEDGER WITH DATES
 // =====================================================================
@@ -1663,13 +1645,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
             ),
     );
   }
-```
 
----
-
-### PART 5 OF 5 (Part 4 ke neechay yahan se paste karein - Aakhri Hissa)
-
-```dart
 // =====================================================================
 // PART 5 OF 5: JP PORTAL, MANAGEMENT AUDIT, RECYCLE BIN & SETTINGS
 // =====================================================================
