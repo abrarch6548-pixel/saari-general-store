@@ -1,5 +1,5 @@
 // =====================================================================
-// PART 1 OF 5: IMPORTS, APP SETUP & COMPLETE DATA MODELS
+// PART 1 OF 5: DATA MODELS, APP SETUP & STATE DECLARATION
 // =====================================================================
 
 import 'dart:async';
@@ -118,7 +118,7 @@ class MainStoreScreen extends StatefulWidget {
 }
 
 class _MainStoreScreenState extends State<MainStoreScreen> {
-  String _activeRole = 'STORE'; // 'STORE', 'JP', 'MANAGEMENT'
+  String _activeRole = 'NONE'; // 'NONE' (Gatekeeper), 'STORE', 'JP', 'MANAGEMENT'
   String _loggedJpName = '';
   int _navIndex = 0;
   Timer? _autoSyncTimer;
@@ -145,9 +145,8 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
   String _cloudStoreId = 'saari_general_store';
   String _lastSyncStatus = 'Not Synced';
   bool _isSyncing = false;
-  int _knownJpReqCount = 0;
   // =====================================================================
-// PART 2 OF 5: STATE PERSISTENCE, CLOUD SYNC & ROLE SWITCHER
+// PART 2 OF 5: STATE PERSISTENCE, CLOUD SYNC & LOGIN GATEWAY
 // =====================================================================
 
   @override
@@ -212,7 +211,6 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
           transactions.removeWhere((t) => deletedTxIds.contains(t.id));
           requisitions.removeWhere((r) => deletedReqIds.contains(r.id));
           jpRequisitions.removeWhere((q) => deletedJpReqIds.contains(q.id));
-          _knownJpReqCount = jpRequisitions.length;
         });
       } else {
         _loadDefaultSeed();
@@ -376,7 +374,6 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
               transactions = localTx.values.toList();
               requisitions = localReq.values.toList();
               jpRequisitions = localJpReq.values.toList();
-              _knownJpReqCount = jpRequisitions.length;
             });
           }
         }
@@ -405,6 +402,60 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
     }
   }
 
+  Widget _buildGatewayScreen() {
+    return Scaffold(
+      backgroundColor: const Color(0xFF0B2545),
+      body: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(color: Colors.white, shape: BoxShape.circle, boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.2), blurRadius: 10)]),
+                child: const Icon(Icons.storefront, size: 48, color: Color(0xFF0B2545)),
+              ),
+              const SizedBox(height: 16),
+              const Text('SAARI GENERAL STORE', style: TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.bold, letterSpacing: 1.1)),
+              const Text('MATERIAL & LOGISTICS PORTAL', style: TextStyle(color: Color(0xFFF25F22), fontSize: 11, fontWeight: FontWeight.bold, letterSpacing: 1.5)),
+              const SizedBox(height: 32),
+              _buildRoleCard(title: 'Store Keeper Admin', subtitle: 'Full store inventory, dispatch & accounts', icon: Icons.admin_panel_settings, color: Colors.blueAccent, onTap: () async {
+                if (await _authenticateStoreKeeper()) setState(() { _activeRole = 'STORE'; _navIndex = 0; });
+              }),
+              const SizedBox(height: 12),
+              _buildRoleCard(title: 'JP / Site Operator', subtitle: 'Create site requisitions & request material', icon: Icons.engineering, color: const Color(0xFFF25F22), onTap: _openJpLoginDialog),
+              const SizedBox(height: 12),
+              _buildRoleCard(title: 'Management Audit', subtitle: 'View requisitions vs issued material report', icon: Icons.assessment, color: Colors.teal, onTap: _openManagementLoginDialog),
+              const SizedBox(height: 24),
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(foregroundColor: Colors.white70, side: const BorderSide(color: Colors.white24)),
+                icon: const Icon(Icons.cloud_sync, size: 16),
+                label: const Text('Cloud Server Setup', style: TextStyle(fontSize: 12)),
+                onPressed: _openCloudSetupDialog,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildRoleCard({required String title, required String subtitle, required IconData icon, required Color color, required VoidCallback onTap}) {
+    return Container(
+      width: 420,
+      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(10), boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.15), blurRadius: 6, offset: const Offset(0, 3))]),
+      child: ListTile(
+        onTap: onTap,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        leading: CircleAvatar(backgroundColor: color.withOpacity(0.12), radius: 24, child: Icon(icon, color: color, size: 26)),
+        title: Text(title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF0B2545))),
+        subtitle: Text(subtitle, style: const TextStyle(fontSize: 11, color: Colors.black54)),
+        trailing: const Icon(Icons.arrow_forward_ios, size: 14, color: Colors.black38),
+      ),
+    );
+  }
+
   Future<bool> _authenticateStoreKeeper() async {
     final pinCtrl = TextEditingController();
     String err = '';
@@ -413,12 +464,11 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
       barrierDismissible: false,
       builder: (ctx) => StatefulBuilder(
         builder: (context, setDState) => AlertDialog(
-          title: const Text('Store Keeper Authentication', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
+          title: const Text('Store Keeper Password', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
           content: TextField(
             controller: pinCtrl,
             obscureText: true,
-            keyboardType: TextInputType.text,
-            decoration: InputDecoration(labelText: 'Store Password', errorText: err.isNotEmpty ? err : null),
+            decoration: InputDecoration(labelText: 'Password', errorText: err.isNotEmpty ? err : null),
           ),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
@@ -436,56 +486,16 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
     return res ?? false;
   }
 
-  void _showRoleSwitcherDialog() {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Select Application Role', style: TextStyle(fontWeight: FontWeight.bold)),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(Icons.store, color: Color(0xFF0B2545)),
-              title: const Text('Store Keeper (Full Admin)', style: TextStyle(fontWeight: FontWeight.bold)),
-              onTap: () async {
-                Navigator.pop(ctx);
-                if (await _authenticateStoreKeeper()) {
-                  setState(() { _activeRole = 'STORE'; _navIndex = 0; });
-                }
-              },
-            ),
-            const Divider(),
-            ListTile(
-              leading: const Icon(Icons.engineering, color: Color(0xFFF25F22)),
-              title: const Text('JP / Site Operator (Request Portal)', style: TextStyle(fontWeight: FontWeight.bold)),
-              onTap: () {
-                Navigator.pop(ctx);
-                _openJpLoginDialog();
-              },
-            ),
-            const Divider(),
-            ListTile(
-              leading: const Icon(Icons.assessment, color: Colors.teal),
-              title: const Text('Management / Auditor (View Only)', style: TextStyle(fontWeight: FontWeight.bold)),
-              onTap: () {
-                Navigator.pop(ctx);
-                _openManagementLoginDialog();
-              },
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  void _openJpLoginDialog() {
+  void _openJpLoginDialog() async {
+    if (_firebaseUrl.isNotEmpty) await _syncWithCloud(silent: true);
     final userCtrl = TextEditingController(), passCtrl = TextEditingController();
     String err = '';
+    if (!mounted) return;
     showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (context, setDState) => AlertDialog(
-          title: const Text('JP Login Portal', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+          title: const Text('JP Site Operator Login', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -498,9 +508,9 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
             TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
             ElevatedButton(
               onPressed: () {
-                final u = userCtrl.text.trim();
+                final u = userCtrl.text.trim().toLowerCase();
                 final p = passCtrl.text.trim();
-                final match = jpList.where((j) => j.username.toLowerCase() == u.toLowerCase() && j.password == p);
+                final match = jpList.where((j) => j.username.trim().toLowerCase() == u && j.password.trim() == p);
                 if (match.isNotEmpty) {
                   setState(() {
                     _activeRole = 'JP';
@@ -527,7 +537,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (context, setDState) => AlertDialog(
-          title: const Text('Management Portal Access', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+          title: const Text('Management PIN Access', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
           content: TextField(controller: pinCtrl, obscureText: true, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: 'Management PIN', errorText: err.isNotEmpty ? err : null)),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
@@ -547,7 +557,48 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
       ),
     );
   }
-  // =====================================================================
+
+  void _openCloudSetupDialog() {
+    final urlCtrl = TextEditingController(text: _firebaseUrl);
+    final keyCtrl = TextEditingController(text: _cloudStoreId);
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Firebase Cloud Configuration', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(controller: urlCtrl, decoration: const InputDecoration(labelText: 'Firebase Database URL', hintText: 'https://...firebaseio.com')),
+            const SizedBox(height: 8),
+            TextField(controller: keyCtrl, decoration: const InputDecoration(labelText: 'Store Branch Key')),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          ElevatedButton(
+            onPressed: () {
+              setState(() {
+                _firebaseUrl = urlCtrl.text.trim();
+                _cloudStoreId = keyCtrl.text.trim();
+              });
+              _saveData();
+              _syncWithCloud(silent: false);
+              Navigator.pop(ctx);
+            },
+            child: const Text('Connect & Sync'),
+          ),
+        ],
+      ),
+    );
+  }
+```
+
+---
+
+### PART 3 OF 5 (Part 2 ke neechay yahan se paste karein)
+
+```dart
+// =====================================================================
 // PART 3 OF 5: STORE REQUISITIONS & STORE ITEMS / STOCK BALANCE
 // =====================================================================
 
@@ -1081,12 +1132,25 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
       if (mounted) showDialog(context: context, builder: (ctx) => AlertDialog(title: const Text('PDF Exported'), content: SelectableText(file.path), actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('OK'))]));
     }
   }
-  // =====================================================================
-// PART 4 OF 5: JP REQUISITIONS APPROVAL, JP PROFILES & RETURN ALARMS
+```
+
+---
+
+### PART 4 OF 5 (Part 3 ke neechay yahan se paste karein)
+
+```dart
+// =====================================================================
+// PART 4 OF 5: JP APPROVAL, DIRECT ISSUE & PROFILE LEDGER WITH DATES
 // =====================================================================
 
   Widget _buildJpRequisitionsApprovalScreen() {
     return Scaffold(
+      floatingActionButton: FloatingActionButton.extended(
+        backgroundColor: const Color(0xFF0B2545),
+        icon: const Icon(Icons.send_to_mobile, color: Colors.white),
+        label: const Text('Direct Issue to JP (No Request)', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+        onPressed: _openDirectIssueDialog,
+      ),
       body: jpRequisitions.isEmpty
           ? const Center(child: Text('No Site Requisitions received from JPs.'))
           : ListView.builder(
@@ -1152,6 +1216,128 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                 );
               },
             ),
+    );
+  }
+
+  void _openDirectIssueDialog() {
+    if (jpList.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Please add at least one JP first.')));
+      return;
+    }
+    String selJp = jpList.first.name;
+    final Map<String, bool> chk = {for (var i in catalog) i.id: false};
+    final Map<String, TextEditingController> qCtrls = {for (var i in catalog) i.id: TextEditingController(text: '1')};
+    final Map<String, bool> retMap = {for (var i in catalog) i.id: false};
+    final Map<String, TextEditingController> srCtrls = {for (var i in catalog) i.id: TextEditingController()};
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setDState) => AlertDialog(
+          title: const Text('Direct Issue to JP (No Request)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+          content: SizedBox(
+            width: 580,
+            height: 480,
+            child: Column(
+              children: [
+                DropdownButtonFormField<String>(
+                  value: selJp,
+                  items: jpList.map((j) => DropdownMenuItem(value: j.name, child: Text(j.name))).toList(),
+                  onChanged: (v) => setDState(() => selJp = v!),
+                  decoration: const InputDecoration(labelText: 'Select Destination JP *'),
+                ),
+                const SizedBox(height: 8),
+                Expanded(
+                  child: ListView.builder(
+                    itemCount: catalog.length,
+                    itemBuilder: (ctx, idx) {
+                      final item = catalog[idx];
+                      final isChecked = chk[item.id] ?? false;
+                      final ctrl = qCtrls[item.id]!;
+                      final curStock = _getItemCurrentStock(item.id);
+
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 4),
+                        padding: const EdgeInsets.all(4),
+                        color: isChecked ? const Color(0xFFFFF7ED) : Colors.transparent,
+                        child: Column(
+                          children: [
+                            Row(
+                              children: [
+                                Checkbox(value: isChecked, onChanged: (v) => setDState(() => chk[item.id] = v ?? false)),
+                                Expanded(child: Text('${item.name} (Stock: $curStock ${item.uom})', style: TextStyle(fontWeight: isChecked ? FontWeight.bold : FontWeight.normal, fontSize: 12))),
+                                if (isChecked) ...[
+                                  IconButton(icon: const Icon(Icons.remove_circle, size: 18, color: Colors.red), onPressed: () {
+                                    double q = double.tryParse(ctrl.text) ?? 1;
+                                    if (q > 1) { ctrl.text = (q - 1).toStringAsFixed(0); setDState(() {}); }
+                                  }),
+                                  SizedBox(width: 40, child: TextField(controller: ctrl, keyboardType: TextInputType.number, textAlign: TextAlign.center)),
+                                  IconButton(icon: const Icon(Icons.add_circle, size: 18, color: Colors.green), onPressed: () {
+                                    double q = double.tryParse(ctrl.text) ?? 0;
+                                    ctrl.text = (q + 1).toStringAsFixed(0); setDState(() {});
+                                  }),
+                                ],
+                              ],
+                            ),
+                            if (isChecked)
+                              Row(
+                                children: [
+                                  Checkbox(value: retMap[item.id] ?? false, onChanged: (v) => setDState(() => retMap[item.id] = v ?? false)),
+                                  const Text('Returnable', style: TextStyle(fontSize: 10, color: Colors.teal)),
+                                  const SizedBox(width: 8),
+                                  Expanded(child: TextField(controller: srCtrls[item.id], style: const TextStyle(fontSize: 10), decoration: const InputDecoration(labelText: 'Serial No (Optional)'))),
+                                ],
+                              ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0B2545)),
+              onPressed: () {
+                final List<StoreTx> issues = [];
+                for (var item in catalog) {
+                  if (chk[item.id] == true) {
+                    double q = double.tryParse(qCtrls[item.id]?.text ?? '0') ?? 0;
+                    if (q > 0) {
+                      issues.add(StoreTx(
+                        id: const Uuid().v4(),
+                        type: 'ISSUE',
+                        itemId: item.id,
+                        itemName: item.name,
+                        category: item.category,
+                        uom: item.uom,
+                        qty: q,
+                        date: DateFormat('yyyy-MM-dd').format(DateTime.now()),
+                        jpName: selJp,
+                        serialNo: srCtrls[item.id]?.text.trim() ?? '',
+                        isReturnable: retMap[item.id] ?? false,
+                        returnDueDate: retMap[item.id] == true ? DateFormat('yyyy-MM-dd').format(DateTime.now().add(const Duration(days: 7))) : '',
+                        remarks: 'Direct Issue without Request',
+                        updatedAt: DateTime.now().toIso8601String(),
+                      ));
+                    }
+                  }
+                }
+                if (issues.isEmpty) return;
+                setState(() => transactions.addAll(issues));
+                _saveData();
+                _syncWithCloud(silent: true);
+                Navigator.pop(ctx);
+                ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('${issues.length} Items Issued to $selJp Directly!')));
+              },
+              child: const Text('Confirm Direct Issue'),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -1470,8 +1656,15 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
             ),
     );
   }
-  // =====================================================================
-// PART 5 OF 5: JP PORTAL, MANAGEMENT PORTAL, SETTINGS & MAIN BUILD
+```
+
+---
+
+### PART 5 OF 5 (Part 4 ke neechay yahan se paste karein - Aakhri Hissa)
+
+```dart
+// =====================================================================
+// PART 5 OF 5: JP PORTAL, MANAGEMENT AUDIT, RECYCLE BIN & SETTINGS
 // =====================================================================
 
   Widget _buildJpPortalScreen() {
@@ -1785,6 +1978,10 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (_activeRole == 'NONE') {
+      return _buildGatewayScreen();
+    }
+
     if (_activeRole == 'JP') {
       return Scaffold(
         appBar: AppBar(
@@ -1792,7 +1989,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
           foregroundColor: Colors.white,
           title: Text('Site Portal - $_loggedJpName', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
           actions: [
-            IconButton(icon: const Icon(Icons.switch_account), tooltip: 'Switch User', onPressed: _showRoleSwitcherDialog),
+            IconButton(icon: const Icon(Icons.logout), tooltip: 'Logout', onPressed: () => setState(() => _activeRole = 'NONE')),
           ],
         ),
         body: _buildJpPortalScreen(),
@@ -1804,9 +2001,9 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
         body: _buildManagementPortalScreen(),
         floatingActionButton: FloatingActionButton.extended(
           backgroundColor: const Color(0xFF0B2545),
-          icon: const Icon(Icons.switch_account, color: Colors.white),
-          label: const Text('Switch Role', style: TextStyle(color: Colors.white)),
-          onPressed: _showRoleSwitcherDialog,
+          icon: const Icon(Icons.logout, color: Colors.white),
+          label: const Text('Exit / Logout', style: TextStyle(color: Colors.white)),
+          onPressed: () => setState(() => _activeRole = 'NONE'),
         ),
       );
     }
@@ -1818,7 +2015,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
         foregroundColor: Colors.white,
         title: const Text('SAARI STORE (ADMIN)', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
         actions: [
-          IconButton(icon: const Icon(Icons.switch_account), tooltip: 'Switch Role', onPressed: _showRoleSwitcherDialog),
+          IconButton(icon: const Icon(Icons.logout), tooltip: 'Logout / Lock', onPressed: () => setState(() => _activeRole = 'NONE')),
           IconButton(icon: const Icon(Icons.restore_from_trash), tooltip: 'Recycle Bin', onPressed: _openRecycleBinScreen),
           IconButton(icon: const Icon(Icons.cloud_sync), tooltip: 'Sync Cloud', onPressed: () => _syncWithCloud(silent: false)),
         ],
