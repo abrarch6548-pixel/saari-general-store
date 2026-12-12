@@ -145,7 +145,14 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
   String _cloudStoreId = 'saari_general_store';
   String _lastSyncStatus = 'Not Synced';
   bool _isSyncing = false;
-  // =====================================================================
+```
+
+---
+
+### PART 2 OF 5 (Part 1 ke neechay yahan se paste karein)
+
+```dart
+// =====================================================================
 // PART 2 OF 5: STATE PERSISTENCE, CLOUD SYNC & LOGIN GATEWAY
 // =====================================================================
 
