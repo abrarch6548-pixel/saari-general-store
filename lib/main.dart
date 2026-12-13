@@ -133,7 +133,7 @@ class MaterialRequisition {
         targetStore: m['targetStore'] ?? '',
         status: m['status'] ?? 'Sent',
         remarks: m['remarks'] ?? '',
-        items: (m['items'] as List? ?? []).map((i) => RequisitionLine.fromMap(i)).toList(),
+        items: (m['items'] as List? ?? []).whereType<Map>().map((i) => RequisitionLine.fromMap(Map<String, dynamic>.from(i))).toList(),
         updatedAt: m['updatedAt'] ?? '',
       );
 }
@@ -208,7 +208,7 @@ class JpRequisition {
         remarks: m['remarks'] ?? '',
         isEdited: m['isEdited'] ?? false,
         lastEditedAt: m['lastEditedAt'] ?? '',
-        items: (m['items'] as List? ?? []).map((i) => JpReqLine.fromMap(i)).toList(),
+        items: (m['items'] as List? ?? []).whereType<Map>().map((i) => JpReqLine.fromMap(Map<String, dynamic>.from(i))).toList(),
         updatedAt: m['updatedAt'] ?? '',
       );
 }
@@ -343,7 +343,10 @@ class MainStoreScreen extends StatefulWidget {
 }
 
 class _MainStoreScreenState extends State<MainStoreScreen> {
-  String _activeRole = 'NONE'; // 'NONE' (Gateway), 'STORE', 'JP', 'MANAGEMENT'
+  static const String _defaultFirebaseUrl = 'https://saari-store-default-rtdb.firebaseio.com';
+  static const String _defaultCloudStoreId = 'saari_general_store';
+
+  String _activeRole = 'NONE'; // 'NONE', 'STORE', 'JP', 'MANAGEMENT'
   String _loggedJpName = '';
   int _navIndex = 0;
   Timer? _autoSyncTimer;
@@ -369,16 +372,18 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
 
   String _storePassword = '1234';
   String _managementPin = '5555';
-  String _firebaseUrl = '';
-  String _cloudStoreId = 'saari_general_store';
+  String _recoveryKey = 'SAARI-9999';
+  String _firebaseUrl = _defaultFirebaseUrl;
+  String _cloudStoreId = _defaultCloudStoreId;
 
   // Connection & Sync Status
-  String _cloudConnectionState = 'NOT_CONFIGURED'; // NOT_CONFIGURED, SYNCING, ONLINE, RECONNECTED, OFFLINE
-  String _lastSyncStatus = 'Not Configured';
+  String _cloudConnectionState = 'SYNCING'; // SYNCING, ONLINE, RECONNECTED, OFFLINE, NOT_CONFIGURED
+  String _lastSyncStatus = 'Connecting to Firebase...';
   String _lastSyncTime = '';
   String _lastSyncError = '';
   bool _wasOffline = false;
   bool _isSyncing = false;
+  int _consecutiveFailures = 0;
 
   late final TextEditingController _settingsUrlCtrl;
   late final TextEditingController _settingsKeyCtrl;
@@ -394,7 +399,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
       if (_firebaseUrl.trim().isNotEmpty) {
         _syncWithCloud(silent: true);
       }
-      _autoSyncTimer = Timer.periodic(const Duration(seconds: 12), (_) {
+      _autoSyncTimer = Timer.periodic(const Duration(seconds: 15), (_) {
         if (_firebaseUrl.trim().isNotEmpty && !_isSyncing) {
           _syncWithCloud(silent: true);
         }
@@ -428,13 +433,67 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
     );
   }
 
-  List<CatalogItem> _filterCatalog(String query) {
-    if (query.trim().isEmpty) return catalog;
+  List<CatalogItem> _filterCatalog(String query, {List<CatalogItem>? source}) {
+    final base = source ?? catalog;
+    if (query.trim().isEmpty) return base;
     final words = query.toLowerCase().trim().split(RegExp(r'\s+'));
-    return catalog.where((item) {
+    return base.where((item) {
       final haystack = '${item.name} ${item.category} ${item.uom}'.toLowerCase();
       return words.every((w) => haystack.contains(w));
     }).toList();
+  }
+
+  Map<String, int> _getRoutineFrequencyMapForJp(String jpName) {
+    final Map<String, int> freq = {};
+    if (jpName.trim().isEmpty) return freq;
+    for (var req in jpRequisitions) {
+      if (req.jpName == jpName) {
+        for (var line in req.items) {
+          freq[line.itemId] = (freq[line.itemId] ?? 0) + 1;
+        }
+      }
+    }
+    for (var tx in transactions) {
+      if (tx.jpName == jpName && tx.type == 'ISSUE') {
+        freq[tx.itemId] = (freq[tx.itemId] ?? 0) + 1;
+      }
+    }
+    return freq;
+  }
+
+  List<CatalogItem> _sortCatalogForJp(List<CatalogItem> list, String jpName) {
+    final freq = _getRoutineFrequencyMapForJp(jpName);
+    if (freq.isEmpty) return list;
+    final sorted = List<CatalogItem>.from(list);
+    sorted.sort((a, b) {
+      final fa = freq[a.id] ?? 0;
+      final fb = freq[b.id] ?? 0;
+      if (fa != fb) return fb.compareTo(fa);
+      return 0;
+    });
+    return sorted;
+  }
+
+  List<Map<String, dynamic>> _parseRemoteList(dynamic raw) {
+    if (raw == null) return [];
+    final List<Map<String, dynamic>> out = [];
+    if (raw is List) {
+      for (var item in raw) {
+        if (item is Map) out.add(Map<String, dynamic>.from(item));
+      }
+    } else if (raw is Map) {
+      for (var v in raw.values) {
+        if (v is Map) out.add(Map<String, dynamic>.from(v));
+      }
+    }
+    return out;
+  }
+
+  List<String> _parseRemoteStringList(dynamic raw) {
+    if (raw == null) return [];
+    if (raw is List) return raw.where((e) => e != null).map((e) => e.toString()).toList();
+    if (raw is Map) return raw.values.where((e) => e != null).map((e) => e.toString()).toList();
+    return [];
   }
 
   bool _isRemoteNewer(String remoteUpdatedAt, String localUpdatedAt) {
@@ -457,32 +516,35 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
         final data = jsonDecode(await file.readAsString());
         if (!mounted) return;
         setState(() {
-          catalog = (data['catalog'] as List? ?? []).map((x) => CatalogItem.fromMap(x)).toList();
-          jpList = (data['jpList'] as List? ?? []).map((x) => JpProfile.fromMap(x)).toList();
-          transactions = (data['transactions'] as List? ?? []).map((x) => StoreTx.fromMap(x)).toList();
-          requisitions = (data['requisitions'] as List? ?? []).map((x) => MaterialRequisition.fromMap(x)).toList();
-          jpRequisitions = (data['jpRequisitions'] as List? ?? []).map((x) => JpRequisition.fromMap(x)).toList();
-          recycleBin = (data['recycleBin'] as List? ?? []).map((x) => TrashItem.fromMap(x)).toList();
-          if (data['deletedItemIds'] != null) deletedItemIds = List<String>.from(data['deletedItemIds']);
-          if (data['deletedJpIds'] != null) deletedJpIds = List<String>.from(data['deletedJpIds']);
-          if (data['deletedTxIds'] != null) deletedTxIds = List<String>.from(data['deletedTxIds']);
-          if (data['deletedReqIds'] != null) deletedReqIds = List<String>.from(data['deletedReqIds']);
-          if (data['deletedJpReqIds'] != null) deletedJpReqIds = List<String>.from(data['deletedJpReqIds']);
+          catalog = _parseRemoteList(data['catalog']).map((x) => CatalogItem.fromMap(x)).toList();
+          jpList = _parseRemoteList(data['jpList']).map((x) => JpProfile.fromMap(x)).toList();
+          transactions = _parseRemoteList(data['transactions']).map((x) => StoreTx.fromMap(x)).toList();
+          requisitions = _parseRemoteList(data['requisitions']).map((x) => MaterialRequisition.fromMap(x)).toList();
+          jpRequisitions = _parseRemoteList(data['jpRequisitions']).map((x) => JpRequisition.fromMap(x)).toList();
+          recycleBin = _parseRemoteList(data['recycleBin']).map((x) => TrashItem.fromMap(x)).toList();
+          deletedItemIds = _parseRemoteStringList(data['deletedItemIds']);
+          deletedJpIds = _parseRemoteStringList(data['deletedJpIds']);
+          deletedTxIds = _parseRemoteStringList(data['deletedTxIds']);
+          deletedReqIds = _parseRemoteStringList(data['deletedReqIds']);
+          deletedJpReqIds = _parseRemoteStringList(data['deletedJpReqIds']);
+
           if (data['storePassword'] != null) _storePassword = data['storePassword'].toString();
           if (data['managementPin'] != null) _managementPin = data['managementPin'].toString();
-          if (data['firebaseUrl'] != null) _firebaseUrl = data['firebaseUrl'].toString();
-          if (data['cloudStoreId'] != null) _cloudStoreId = data['cloudStoreId'].toString();
+          if (data['recoveryKey'] != null && data['recoveryKey'].toString().trim().isNotEmpty) {
+            _recoveryKey = data['recoveryKey'].toString();
+          }
+
+          final savedUrl = data['firebaseUrl']?.toString().trim() ?? '';
+          _firebaseUrl = savedUrl.isNotEmpty ? savedUrl : _defaultFirebaseUrl;
+
+          final savedKey = data['cloudStoreId']?.toString().trim() ?? '';
+          _cloudStoreId = savedKey.isNotEmpty ? savedKey : _defaultCloudStoreId;
 
           catalog.removeWhere((i) => deletedItemIds.contains(i.id));
           jpList.removeWhere((j) => deletedJpIds.contains(j.id));
           transactions.removeWhere((t) => deletedTxIds.contains(t.id));
           requisitions.removeWhere((r) => deletedReqIds.contains(r.id));
           jpRequisitions.removeWhere((q) => deletedJpReqIds.contains(q.id));
-
-          if (_firebaseUrl.trim().isEmpty) {
-            _cloudConnectionState = 'NOT_CONFIGURED';
-            _lastSyncStatus = 'Not Configured';
-          }
         });
       } else {
         _loadDefaultSeed();
@@ -523,6 +585,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
         'deletedJpReqIds': deletedJpReqIds,
         'storePassword': _storePassword,
         'managementPin': _managementPin,
+        'recoveryKey': _recoveryKey,
         'firebaseUrl': _firebaseUrl,
         'cloudStoreId': _cloudStoreId,
       }));
@@ -609,35 +672,42 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
     }
     if (_isSyncing) return;
 
-    if (mounted) {
-      setState(() {
-        _isSyncing = true;
-        _cloudConnectionState = 'SYNCING';
-      });
+    _isSyncing = true;
+    // Only show "Syncing..." badge on manual sync or when not yet online (no flickering every 15s!)
+    if (!silent || (_cloudConnectionState != 'ONLINE' && _cloudConnectionState != 'RECONNECTED')) {
+      if (mounted) {
+        setState(() {
+          _cloudConnectionState = 'SYNCING';
+          _lastSyncStatus = 'Syncing with Firebase...';
+        });
+      }
     }
 
     try {
       String baseUrl = _firebaseUrl.trim();
       if (!baseUrl.startsWith('http')) baseUrl = 'https://$baseUrl';
-      if (baseUrl.endsWith('/')) baseUrl = baseUrl.substring(0, baseUrl.length - 1);
-      final syncUri = Uri.parse('$baseUrl/$_cloudStoreId.json');
-      final res = await http.get(syncUri).timeout(const Duration(seconds: 10));
+      while (baseUrl.endsWith('/')) {
+        baseUrl = baseUrl.substring(0, baseUrl.length - 1);
+      }
+      final branch = _cloudStoreId.trim().isEmpty ? _defaultCloudStoreId : _cloudStoreId.trim();
+      final syncUri = Uri.parse('$baseUrl/$branch.json');
+      final res = await http.get(syncUri).timeout(const Duration(seconds: 20));
 
       if (res.statusCode < 200 || res.statusCode >= 300) {
         throw Exception('HTTP ${res.statusCode}');
       }
 
       if (res.body != 'null' && res.body.isNotEmpty) {
-        final remote = jsonDecode(res.body);
-        if (remote is Map) {
-          deletedItemIds = {...deletedItemIds, ...List<String>.from(remote['deletedItemIds'] ?? [])}.toList();
-          deletedJpIds = {...deletedJpIds, ...List<String>.from(remote['deletedJpIds'] ?? [])}.toList();
-          deletedTxIds = {...deletedTxIds, ...List<String>.from(remote['deletedTxIds'] ?? [])}.toList();
-          deletedReqIds = {...deletedReqIds, ...List<String>.from(remote['deletedReqIds'] ?? [])}.toList();
-          deletedJpReqIds = {...deletedJpReqIds, ...List<String>.from(remote['deletedJpReqIds'] ?? [])}.toList();
+        final decoded = jsonDecode(res.body);
+        if (decoded is Map) {
+          deletedItemIds = {...deletedItemIds, ..._parseRemoteStringList(decoded['deletedItemIds'])}.toList();
+          deletedJpIds = {...deletedJpIds, ..._parseRemoteStringList(decoded['deletedJpIds'])}.toList();
+          deletedTxIds = {...deletedTxIds, ..._parseRemoteStringList(decoded['deletedTxIds'])}.toList();
+          deletedReqIds = {...deletedReqIds, ..._parseRemoteStringList(decoded['deletedReqIds'])}.toList();
+          deletedJpReqIds = {...deletedJpReqIds, ..._parseRemoteStringList(decoded['deletedJpReqIds'])}.toList();
 
           final localCat = {for (var i in catalog) i.id: i}..removeWhere((id, _) => deletedItemIds.contains(id));
-          for (var r in (remote['catalog'] as List? ?? [])) {
+          for (var r in _parseRemoteList(decoded['catalog'])) {
             final item = CatalogItem.fromMap(r);
             if (!deletedItemIds.contains(item.id)) {
               if (!localCat.containsKey(item.id) || _isRemoteNewer(item.updatedAt, localCat[item.id]!.updatedAt)) {
@@ -647,7 +717,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
           }
 
           final localJp = {for (var j in jpList) j.id: j}..removeWhere((id, _) => deletedJpIds.contains(id));
-          for (var r in (remote['jpList'] as List? ?? [])) {
+          for (var r in _parseRemoteList(decoded['jpList'])) {
             final jp = JpProfile.fromMap(r);
             if (!deletedJpIds.contains(jp.id)) {
               if (!localJp.containsKey(jp.id) || _isRemoteNewer(jp.updatedAt, localJp[jp.id]!.updatedAt)) {
@@ -657,7 +727,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
           }
 
           final localTx = {for (var t in transactions) t.id: t}..removeWhere((id, _) => deletedTxIds.contains(id));
-          for (var r in (remote['transactions'] as List? ?? [])) {
+          for (var r in _parseRemoteList(decoded['transactions'])) {
             final tx = StoreTx.fromMap(r);
             if (!deletedTxIds.contains(tx.id)) {
               if (!localTx.containsKey(tx.id) || _isRemoteNewer(tx.updatedAt, localTx[tx.id]!.updatedAt)) {
@@ -667,7 +737,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
           }
 
           final localReq = {for (var q in requisitions) q.id: q}..removeWhere((id, _) => deletedReqIds.contains(id));
-          for (var r in (remote['requisitions'] as List? ?? [])) {
+          for (var r in _parseRemoteList(decoded['requisitions'])) {
             final req = MaterialRequisition.fromMap(r);
             if (!deletedReqIds.contains(req.id)) {
               if (!localReq.containsKey(req.id) || _isRemoteNewer(req.updatedAt, localReq[req.id]!.updatedAt)) {
@@ -678,7 +748,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
 
           final localJpReq = {for (var q in jpRequisitions) q.id: q}..removeWhere((id, _) => deletedJpReqIds.contains(id));
           bool hasEditedOrNew = false;
-          for (var r in (remote['jpRequisitions'] as List? ?? [])) {
+          for (var r in _parseRemoteList(decoded['jpRequisitions'])) {
             final jReq = JpRequisition.fromMap(r);
             if (!deletedJpReqIds.contains(jReq.id)) {
               if (!localJpReq.containsKey(jReq.id)) {
@@ -733,13 +803,14 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
               'deletedJpReqIds': deletedJpReqIds,
             }),
           )
-          .timeout(const Duration(seconds: 10));
+          .timeout(const Duration(seconds: 20));
 
       if (putRes.statusCode < 200 || putRes.statusCode >= 300) {
         throw Exception('Upload failed (HTTP ${putRes.statusCode})');
       }
 
       await _saveData();
+      _consecutiveFailures = 0;
       final nowFmt = DateFormat('hh:mm a').format(DateTime.now());
       final wasDown = _wasOffline;
       _wasOffline = false;
@@ -748,37 +819,41 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
           _lastSyncError = '';
           _lastSyncTime = nowFmt;
           _cloudConnectionState = wasDown ? 'RECONNECTED' : 'ONLINE';
-          _lastSyncStatus = wasDown ? 'Reconnected at $nowFmt' : 'Online • Synced $nowFmt';
+          _lastSyncStatus = wasDown ? 'Reconnected • Ready ($nowFmt)' : 'Online • Connected ($nowFmt)';
         });
         if (!silent || wasDown) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               backgroundColor: Colors.green.shade700,
               duration: const Duration(seconds: 2),
-              content: Text(wasDown ? 'Reconnected to Firebase! Data synced.' : 'Firebase synced successfully at $nowFmt.'),
+              content: Text(wasDown ? 'Reconnected to Firebase! App is Online & Ready.' : 'Firebase Online! Synced at $nowFmt.'),
             ),
           );
         }
       }
     } catch (e) {
-      _wasOffline = true;
-      if (mounted) {
-        setState(() {
-          _cloudConnectionState = 'OFFLINE';
-          _lastSyncError = e.toString();
-          _lastSyncStatus = 'Offline / Connection Error';
-        });
-        if (!silent) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              backgroundColor: Colors.red.shade700,
-              content: const Text('Offline: Unable to connect to Firebase URL. Check internet or URL.'),
-            ),
-          );
+      _consecutiveFailures++;
+      if (!silent || _consecutiveFailures >= 2 || _cloudConnectionState == 'SYNCING') {
+        _wasOffline = true;
+        if (mounted) {
+          setState(() {
+            _cloudConnectionState = 'OFFLINE';
+            _lastSyncError = e.toString();
+            _lastSyncStatus = 'Offline / No Internet';
+          });
+          if (!silent) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                backgroundColor: Colors.red.shade700,
+                content: const Text('Offline: Cannot reach Firebase. Check internet connection.'),
+              ),
+            );
+          }
         }
       }
     } finally {
-      if (mounted) setState(() => _isSyncing = false);
+      _isSyncing = false;
+      if (mounted) setState(() {});
     }
   }
 
@@ -793,7 +868,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
       label = 'Reconnected ($_lastSyncTime)';
     } else if (_cloudConnectionState == 'SYNCING') {
       dotColor = Colors.amber;
-      label = 'Syncing...';
+      label = 'Connecting...';
     } else if (_cloudConnectionState == 'OFFLINE') {
       dotColor = Colors.redAccent;
       label = 'Offline';
@@ -814,9 +889,9 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
         decoration: BoxDecoration(
-          color: darkBg ? Colors.white.withOpacity(0.12) : Colors.black.withOpacity(0.06),
+          color: darkBg ? Colors.white.withOpacity(0.14) : Colors.black.withOpacity(0.06),
           borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: dotColor.withOpacity(0.7), width: 1),
+          border: Border.all(color: dotColor.withOpacity(0.8), width: 1.2),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -942,21 +1017,111 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
 
           return AlertDialog(
             title: const Text('Store Keeper Password', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
-            content: TextField(
-              controller: pinCtrl,
-              autofocus: true,
-              obscureText: true,
-              textInputAction: TextInputAction.done,
-              onSubmitted: (_) => submit(),
-              decoration: InputDecoration(
-                labelText: 'Password',
-                hintText: 'Enter password and press Enter',
-                errorText: err.isNotEmpty ? err : null,
-              ),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                TextField(
+                  controller: pinCtrl,
+                  autofocus: true,
+                  obscureText: true,
+                  textInputAction: TextInputAction.done,
+                  onSubmitted: (_) => submit(),
+                  decoration: InputDecoration(
+                    labelText: 'Password',
+                    hintText: 'Enter password and press Enter',
+                    errorText: err.isNotEmpty ? err : null,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                TextButton(
+                  onPressed: () async {
+                    final resetOk = await _openResetStorePasswordDialog();
+                    if (resetOk && ctx.mounted) {
+                      Navigator.pop(ctx, true);
+                    }
+                  },
+                  child: const Text('Forgot Password?', style: TextStyle(fontSize: 12)),
+                ),
+              ],
             ),
             actions: [
               TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
               ElevatedButton(onPressed: submit, child: const Text('Login')),
+            ],
+          );
+        },
+      ),
+    );
+    return res ?? false;
+  }
+
+  Future<bool> _openResetStorePasswordDialog() async {
+    final verifyCtrl = TextEditingController();
+    final newPassCtrl = TextEditingController();
+    String err = '';
+    final res = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setDState) {
+          void submitReset() {
+            final v = verifyCtrl.text.trim();
+            final np = newPassCtrl.text.trim();
+            if (v != _managementPin.trim() && v != _recoveryKey.trim()) {
+              setDState(() => err = 'Invalid Management PIN or Recovery Key!');
+              return;
+            }
+            if (np.isEmpty) {
+              setDState(() => err = 'Please enter a new password.');
+              return;
+            }
+            setState(() => _storePassword = np);
+            _saveData();
+            Navigator.pop(ctx, true);
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(backgroundColor: Colors.green, content: Text('Store Keeper Password reset successfully!')),
+            );
+          }
+
+          return AlertDialog(
+            title: const Text('Reset Store Keeper Password', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text(
+                  'Verify using your Management PIN or Master Recovery Key to set a new Store Keeper password.',
+                  style: TextStyle(fontSize: 11, color: Colors.black54),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: verifyCtrl,
+                  autofocus: true,
+                  obscureText: true,
+                  textInputAction: TextInputAction.next,
+                  onSubmitted: (_) => FocusScope.of(context).nextFocus(),
+                  decoration: const InputDecoration(
+                    labelText: 'Management PIN or Master Recovery Key',
+                    hintText: 'Enter Management PIN or Recovery Key',
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: newPassCtrl,
+                  obscureText: true,
+                  textInputAction: TextInputAction.done,
+                  onSubmitted: (_) => submitReset(),
+                  decoration: InputDecoration(
+                    labelText: 'New Store Keeper Password',
+                    hintText: 'Enter new password',
+                    errorText: err.isNotEmpty ? err : null,
+                  ),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+              ElevatedButton(onPressed: submitReset, child: const Text('Reset & Login')),
             ],
           );
         },
@@ -970,7 +1135,6 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
       _syncWithCloud(silent: true);
     }
     final userCtrl = TextEditingController(), passCtrl = TextEditingController();
-    final passFocus = FocusNode();
     String err = '';
     showDialog(
       context: context,
@@ -990,7 +1154,6 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                 _loggedJpName = match.first.name;
                 _navIndex = 0;
               });
-              passFocus.dispose();
               Navigator.pop(ctx);
             } else {
               setDState(() => err = 'Invalid Username or Password!');
@@ -1006,13 +1169,12 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                   controller: userCtrl,
                   autofocus: true,
                   textInputAction: TextInputAction.next,
-                  onSubmitted: (_) => passFocus.requestFocus(),
+                  onSubmitted: (_) => FocusScope.of(context).nextFocus(),
                   decoration: const InputDecoration(labelText: 'Username', hintText: 'Enter JP username'),
                 ),
                 const SizedBox(height: 8),
                 TextField(
                   controller: passCtrl,
-                  focusNode: passFocus,
                   obscureText: true,
                   textInputAction: TextInputAction.done,
                   onSubmitted: (_) => submit(),
@@ -1025,13 +1187,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
               ],
             ),
             actions: [
-              TextButton(
-                onPressed: () {
-                  passFocus.dispose();
-                  Navigator.pop(ctx);
-                },
-                child: const Text('Cancel'),
-              ),
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
               ElevatedButton(onPressed: submit, child: const Text('Login')),
             ],
           );
@@ -1087,83 +1243,92 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
   void _openCloudSetupDialog() {
     final urlCtrl = TextEditingController(text: _firebaseUrl);
     final keyCtrl = TextEditingController(text: _cloudStoreId);
-    final keyFocus = FocusNode();
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Firebase Cloud Configuration', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(
-              children: [
-                const Text('Status: ', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
-                _buildCloudStatusBadge(darkBg: false),
-              ],
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: urlCtrl,
-              autofocus: true,
-              textInputAction: TextInputAction.next,
-              onSubmitted: (_) => keyFocus.requestFocus(),
-              decoration: const InputDecoration(
-                labelText: 'Firebase Database URL',
-                hintText: 'https://your-app.firebaseio.com',
+      builder: (ctx) {
+        void submit() {
+          setState(() {
+            _firebaseUrl = urlCtrl.text.trim();
+            _cloudStoreId = keyCtrl.text.trim().isEmpty ? _defaultCloudStoreId : keyCtrl.text.trim();
+            _settingsUrlCtrl.text = _firebaseUrl;
+            _settingsKeyCtrl.text = _cloudStoreId;
+          });
+          _saveData();
+          _syncWithCloud(silent: false);
+          Navigator.pop(ctx);
+        }
+
+        return AlertDialog(
+          title: const Text('Firebase Cloud Configuration', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  const Text('Status: ', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                  _buildCloudStatusBadge(darkBg: false),
+                ],
               ),
-            ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: keyCtrl,
-              focusNode: keyFocus,
-              textInputAction: TextInputAction.done,
-              onSubmitted: (_) {
-                setState(() {
-                  _firebaseUrl = urlCtrl.text.trim();
-                  _cloudStoreId = keyCtrl.text.trim();
-                  _settingsUrlCtrl.text = _firebaseUrl;
-                  _settingsKeyCtrl.text = _cloudStoreId;
-                });
-                _saveData();
-                _syncWithCloud(silent: false);
-                keyFocus.dispose();
-                Navigator.pop(ctx);
-              },
-              decoration: const InputDecoration(labelText: 'Store Branch Key', hintText: 'Enter branch key'),
-            ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: urlCtrl,
+                autofocus: true,
+                textInputAction: TextInputAction.next,
+                onSubmitted: (_) => FocusScope.of(ctx).nextFocus(),
+                decoration: const InputDecoration(
+                  labelText: 'Firebase Database URL',
+                  hintText: 'https://saari-store-default-rtdb.firebaseio.com',
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: keyCtrl,
+                textInputAction: TextInputAction.done,
+                onSubmitted: (_) => submit(),
+                decoration: const InputDecoration(labelText: 'Store Branch Key', hintText: 'saari_general_store'),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            ElevatedButton(onPressed: submit, child: const Text('Connect & Sync')),
           ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () {
-              keyFocus.dispose();
-              Navigator.pop(ctx);
-            },
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            onPressed: () {
-              setState(() {
-                _firebaseUrl = urlCtrl.text.trim();
-                _cloudStoreId = keyCtrl.text.trim();
-                _settingsUrlCtrl.text = _firebaseUrl;
-                _settingsKeyCtrl.text = _cloudStoreId;
-              });
-              _saveData();
-              _syncWithCloud(silent: false);
-              keyFocus.dispose();
-              Navigator.pop(ctx);
-            },
-            child: const Text('Connect & Sync'),
-          ),
-        ],
-      ),
+        );
+      },
     );
   }
 
 // =====================================================================
-// CENTRAL STORE REQUISITIONS & CATALOG / STOCK BALANCE
+// CENTRAL STORE REQUISITIONS (WITH PREVIOUS SHORTAGE TRACKER) & CATALOG
 // =====================================================================
+
+  Map<String, Map<String, dynamic>> _getPreviousPendingCentralItems() {
+    final Map<String, Map<String, dynamic>> pendingMap = {};
+    for (var req in requisitions) {
+      for (var line in req.items) {
+        final shortQty = line.reqQty - line.receivedQty;
+        if (shortQty > 0) {
+          pendingMap.putIfAbsent(
+            line.itemId,
+            () => {
+              'itemId': line.itemId,
+              'itemName': line.itemName,
+              'uom': line.uom,
+              'reqQty': 0.0,
+              'receivedQty': 0.0,
+              'pendingQty': 0.0,
+              'lastReqNo': req.reqNo,
+            },
+          );
+          pendingMap[line.itemId]!['reqQty'] = (pendingMap[line.itemId]!['reqQty'] as double) + line.reqQty;
+          pendingMap[line.itemId]!['receivedQty'] = (pendingMap[line.itemId]!['receivedQty'] as double) + line.receivedQty;
+          pendingMap[line.itemId]!['pendingQty'] = (pendingMap[line.itemId]!['pendingQty'] as double) + shortQty;
+          pendingMap[line.itemId]!['lastReqNo'] = req.reqNo;
+        }
+      }
+    }
+    return pendingMap;
+  }
 
   Widget _buildRequisitionsScreen() {
     final isDesktop = MediaQuery.of(context).size.width > 700;
@@ -1203,23 +1368,29 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                     subtitle: Text('Date: ${req.date} | Target: ${req.targetStore}\nItems: ${req.items.length} | Req: $totalReq | Rec: $totalRec', style: const TextStyle(fontSize: 11)),
                     children: [
                       const Divider(height: 1),
-                      ...req.items.map((line) => Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Expanded(
-                                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                                    Text(line.itemName, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
-                                    Text('Previous Balance: ${line.prevStock} ${line.uom}', style: const TextStyle(fontSize: 10, color: Colors.blueGrey)),
-                                  ]),
-                                ),
-                                Text('Req: ${line.reqQty} ${line.uom}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Color(0xFF0B2545))),
-                                const SizedBox(width: 8),
-                                Text('Rec: ${line.receivedQty} ${line.uom}', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: line.receivedQty >= line.reqQty ? Colors.green : Colors.orange.shade800)),
-                              ],
-                            ),
-                          )),
+                      ...req.items.map((line) {
+                        final shortQty = (line.reqQty - line.receivedQty).clamp(0.0, double.infinity);
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Expanded(
+                                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                  Text(line.itemName, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                                  Text(
+                                    'Previous Balance: ${line.prevStock} ${line.uom}${shortQty > 0 ? " | Short/Pending: $shortQty ${line.uom}" : ""}',
+                                    style: TextStyle(fontSize: 10, color: shortQty > 0 ? Colors.red.shade700 : Colors.blueGrey),
+                                  ),
+                                ]),
+                              ),
+                              Text('Req: ${line.reqQty} ${line.uom}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Color(0xFF0B2545))),
+                              const SizedBox(width: 8),
+                              Text('Rec: ${line.receivedQty} ${line.uom}', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: line.receivedQty >= line.reqQty ? Colors.green : Colors.orange.shade800)),
+                            ],
+                          ),
+                        );
+                      }),
                       Padding(
                         padding: const EdgeInsets.all(8.0),
                         child: Wrap(
@@ -1229,8 +1400,8 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                             OutlinedButton.icon(icon: const Icon(Icons.table_chart, size: 14, color: Colors.green), label: const Text('Excel', style: TextStyle(fontSize: 11, color: Colors.green)), onPressed: () => _exportRequisitionDoc(req, isPdf: false)),
                             OutlinedButton.icon(icon: const Icon(Icons.picture_as_pdf, size: 14, color: Colors.red), label: const Text('PDF', style: TextStyle(fontSize: 11, color: Colors.red)), onPressed: () => _exportRequisitionDoc(req, isPdf: true)),
                             ElevatedButton.icon(style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0B2545)), icon: const Icon(Icons.check, size: 14, color: Colors.white), label: const Text('Receive Goods', style: TextStyle(fontSize: 11, color: Colors.white)), onPressed: () => _openRequisitionReceiveDialog(req)),
-                            IconButton(icon: const Icon(Icons.edit, size: 16, color: Colors.blue), onPressed: () => _openRequisitionDialog(existingReq: req, isDesktop: isDesktop)),
-                            IconButton(icon: const Icon(Icons.delete, size: 16, color: Colors.red), onPressed: () => _deleteRequisition(req)),
+                            IconButton(icon: const Icon(Icons.edit, size: 16, color: Colors.blue), tooltip: 'Edit Requisition', onPressed: () => _openRequisitionDialog(existingReq: req, isDesktop: isDesktop)),
+                            IconButton(icon: const Icon(Icons.delete, size: 16, color: Colors.red), tooltip: 'Delete Requisition', onPressed: () => _deleteRequisition(req)),
                           ],
                         ),
                       ),
@@ -1246,7 +1417,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
     final bool isEdit = existingReq != null;
     if (isEdit && !await _authenticateStoreKeeper()) return;
 
-    final targetCtrl = TextEditingController(text: isEdit ? existingReq.targetStore : 'Main Central Warehouse');
+    final targetCtrl = TextEditingController(text: isEdit ? existingReq.targetStore : 'Habshan Central Warehouse');
     final remarksCtrl = TextEditingController(text: isEdit ? existingReq.remarks : '');
     String reqDate = isEdit ? existingReq.date : DateFormat('yyyy-MM-dd').format(DateTime.now());
 
@@ -1271,6 +1442,9 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
       }
     }
 
+    final pendingPrevMap = isEdit ? <String, Map<String, dynamic>>{} : _getPreviousPendingCentralItems();
+    final pendingPrevList = pendingPrevMap.values.toList();
+
     String qSearch = '';
     if (!mounted) return;
     showDialog(
@@ -1282,12 +1456,78 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
           return AlertDialog(
             title: Text(isEdit ? 'Edit Central Requisition' : 'New Central Store Requisition', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
             content: SizedBox(
-              width: isDesktop ? 900 : 550,
-              height: isDesktop ? 600 : 480,
+              width: isDesktop ? 900 : 560,
+              height: isDesktop ? 620 : 500,
               child: Column(
                 children: [
                   TextField(controller: targetCtrl, decoration: const InputDecoration(labelText: 'Target Central Store *', hintText: 'Enter target warehouse name')),
                   const SizedBox(height: 6),
+                  if (!isEdit && pendingPrevList.isNotEmpty)
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 6),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFFF7ED),
+                        border: Border.all(color: const Color(0xFFF25F22)),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: ExpansionTile(
+                        initiallyExpanded: true,
+                        tilePadding: const EdgeInsets.symmetric(horizontal: 10),
+                        title: Text(
+                          'Previous Short / Pending Items (${pendingPrevList.length})',
+                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFFB45309)),
+                        ),
+                        subtitle: const Text(
+                          'Items not received or received short in earlier requisitions',
+                          style: TextStyle(fontSize: 10, color: Colors.black54),
+                        ),
+                        trailing: ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFF25F22), foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4)),
+                          icon: const Icon(Icons.playlist_add, size: 14),
+                          label: const Text('Add All Pending', style: TextStyle(fontSize: 10)),
+                          onPressed: () {
+                            setDState(() {
+                              for (var p in pendingPrevList) {
+                                final id = p['itemId'] as String;
+                                final pend = (p['pendingQty'] as double);
+                                checkedMap[id] = true;
+                                reqQtyCtrls.putIfAbsent(id, () => TextEditingController()).text = pend.toStringAsFixed(pend % 1 == 0 ? 0 : 1);
+                              }
+                            });
+                          },
+                        ),
+                        children: [
+                          ConstrainedBox(
+                            constraints: const BoxConstraints(maxHeight: 130),
+                            child: ListView.builder(
+                              shrinkWrap: true,
+                              itemCount: pendingPrevList.length,
+                              itemBuilder: (_, idx) {
+                                final p = pendingPrevList[idx];
+                                final id = p['itemId'] as String;
+                                final pend = p['pendingQty'] as double;
+                                final isAdded = checkedMap[id] == true;
+                                return ListTile(
+                                  dense: true,
+                                  visualDensity: VisualDensity.compact,
+                                  title: Text('${p['itemName']} (Pending: $pend ${p['uom']})', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                                  subtitle: Text('Req: ${p['reqQty']} | Rec: ${p['receivedQty']} | Ref: ${p['lastReqNo']}', style: const TextStyle(fontSize: 10)),
+                                  trailing: OutlinedButton(
+                                    onPressed: () {
+                                      setDState(() {
+                                        checkedMap[id] = true;
+                                        reqQtyCtrls.putIfAbsent(id, () => TextEditingController()).text = pend.toStringAsFixed(pend % 1 == 0 ? 0 : 1);
+                                      });
+                                    },
+                                    child: Text(isAdded ? 'Added' : '+ Add', style: TextStyle(fontSize: 10, color: isAdded ? Colors.green : const Color(0xFF0B2545))),
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   TextField(
                     decoration: const InputDecoration(prefixIcon: Icon(Icons.search, size: 16), hintText: 'Search material by any part of name or category...'),
                     onChanged: (v) => setDState(() => qSearch = v),
@@ -1305,6 +1545,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                               final reqCtrl = reqQtyCtrls[item.id]!;
                               final prevCtrl = prevStockCtrls[item.id]!;
                               final selectedUom = uomMap[item.id] ?? item.uom;
+                              final prevPend = pendingPrevMap[item.id];
 
                               return Container(
                                 color: isChecked ? const Color(0xFFFFF7ED) : Colors.transparent,
@@ -1314,7 +1555,19 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                                     Row(
                                       children: [
                                         Checkbox(value: isChecked, onChanged: (v) => setDState(() => checkedMap[item.id] = v ?? false)),
-                                        Expanded(child: Text(item.name, style: TextStyle(fontWeight: isChecked ? FontWeight.bold : FontWeight.normal, fontSize: 12))),
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment: CrossAxisAlignment.start,
+                                            children: [
+                                              Text(item.name, style: TextStyle(fontWeight: isChecked ? FontWeight.bold : FontWeight.normal, fontSize: 12)),
+                                              if (prevPend != null)
+                                                Text(
+                                                  'Previous Short/Pending: ${prevPend['pendingQty']} ${prevPend['uom']} (${prevPend['lastReqNo']})',
+                                                  style: const TextStyle(fontSize: 10, color: Colors.red, fontWeight: FontWeight.bold),
+                                                ),
+                                            ],
+                                          ),
+                                        ),
                                         if (isChecked) ...[
                                           IconButton(
                                             icon: const Icon(Icons.remove_circle, size: 18, color: Colors.red),
@@ -1846,7 +2099,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
   }
 
 // =====================================================================
-// JP REQUEST APPROVAL, DIRECT ISSUE, JP PROFILES & LEDGER
+// JP REQUEST APPROVAL (ADMIN DELETE/REVIEW), DIRECT ISSUE & LEDGER
 // =====================================================================
 
   Widget _buildJpRequisitionsApprovalScreen() {
@@ -1893,42 +2146,142 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                     subtitle: Text('Requested: ${req.requestDate} | Required By: ${req.requiredByDate}\nItems: ${req.items.length}${req.isEdited ? " | Last Modified: ${req.lastEditedAt}" : ""}', style: const TextStyle(fontSize: 11)),
                     children: [
                       const Divider(height: 1),
-                      ...req.items.map((line) => Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Expanded(
-                                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                                    Text(line.itemName, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
-                                    if (line.itemRemarks.isNotEmpty) Text('Note: ${line.itemRemarks}', style: const TextStyle(fontSize: 10, color: Colors.blueGrey)),
-                                  ]),
-                                ),
-                                Text('Req: ${line.reqQty} ${line.uom}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11)),
-                                const SizedBox(width: 8),
-                                Text('Issued: ${line.issuedQty} ${line.uom}', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: line.issuedQty >= line.reqQty ? Colors.green : Colors.orange.shade800)),
-                              ],
-                            ),
-                          )),
-                      if (req.status != 'Issued')
-                        Padding(
-                          padding: const EdgeInsets.all(8.0),
-                          child: Align(
-                            alignment: Alignment.centerRight,
-                            child: ElevatedButton.icon(
-                              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFF25F22)),
-                              icon: const Icon(Icons.check, size: 14, color: Colors.white),
-                              label: const Text('Review, Adjust & Issue Material', style: TextStyle(color: Colors.white, fontSize: 11)),
-                              onPressed: () => _openReviewAndIssueDialog(req),
-                            ),
+                      ...req.items.asMap().entries.map((entry) {
+                        final lineIdx = entry.key;
+                        final line = entry.value;
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Expanded(
+                                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                  Text(line.itemName, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                                  if (line.itemRemarks.isNotEmpty) Text('Note: ${line.itemRemarks}', style: const TextStyle(fontSize: 10, color: Colors.blueGrey)),
+                                ]),
+                              ),
+                              Text('Req: ${line.reqQty} ${line.uom}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11)),
+                              const SizedBox(width: 8),
+                              Text('Issued: ${line.issuedQty} ${line.uom}', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: line.issuedQty >= line.reqQty ? Colors.green : Colors.orange.shade800)),
+                              IconButton(
+                                icon: const Icon(Icons.delete_outline, size: 18, color: Colors.red),
+                                tooltip: 'Remove Item from Request',
+                                onPressed: () => _deleteSingleItemFromJpRequest(req, lineIdx),
+                              ),
+                            ],
                           ),
+                        );
+                      }),
+                      Padding(
+                        padding: const EdgeInsets.all(8.0),
+                        child: Wrap(
+                          spacing: 8,
+                          alignment: WrapAlignment.end,
+                          children: [
+                            OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(foregroundColor: Colors.red),
+                              icon: const Icon(Icons.delete, size: 15),
+                              label: const Text('Delete Request', style: TextStyle(fontSize: 11)),
+                              onPressed: () => _deleteJpRequisition(req, requireAdminAuth: true),
+                            ),
+                            if (req.status != 'Issued')
+                              ElevatedButton.icon(
+                                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFF25F22)),
+                                icon: const Icon(Icons.check, size: 14, color: Colors.white),
+                                label: const Text('Review, Adjust & Issue Material', style: TextStyle(color: Colors.white, fontSize: 11)),
+                                onPressed: () => _openReviewAndIssueDialog(req),
+                              ),
+                          ],
                         ),
+                      ),
                     ],
                   ),
                 );
               },
             ),
     );
+  }
+
+  Future<void> _deleteSingleItemFromJpRequest(JpRequisition req, int lineIndex) async {
+    if (!await _authenticateStoreKeeper()) return;
+    if (!mounted) return;
+    final line = req.items[lineIndex];
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Remove Requested Item?'),
+        content: Text('Remove "${line.itemName} (${line.reqQty} ${line.uom})" from ${req.jpName} request ${req.reqNo}?'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.red, foregroundColor: Colors.white),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true) return;
+
+    if (req.items.length <= 1) {
+      await _deleteJpRequisition(req, requireAdminAuth: false);
+      return;
+    }
+
+    setState(() {
+      req.items.removeAt(lineIndex);
+      bool allFull = req.items.every((l) => l.issuedQty >= l.reqQty);
+      bool anyIssued = req.items.any((l) => l.issuedQty > 0);
+      req.status = allFull ? 'Issued' : (anyIssued ? 'Partial' : 'Pending');
+      req.updatedAt = DateTime.now().toIso8601String();
+    });
+    _saveData();
+    _syncWithCloud(silent: true);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Item removed from JP Request.')));
+    }
+  }
+
+  Future<void> _deleteJpRequisition(JpRequisition req, {bool requireAdminAuth = true}) async {
+    if (requireAdminAuth && !await _authenticateStoreKeeper()) return;
+    if (!mounted) return;
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete JP Request?'),
+        content: Text('Delete request "${req.reqNo}" for ${req.jpName}? It will move to Recycle Bin and sync with Cloud.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.red, foregroundColor: Colors.white),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true) return;
+
+    setState(() {
+      jpRequisitions.removeWhere((r) => r.id == req.id);
+      if (!deletedJpReqIds.contains(req.id)) deletedJpReqIds.add(req.id);
+      recycleBin.insert(
+        0,
+        TrashItem(
+          id: req.id,
+          type: 'JP_REQUISITION',
+          title: 'JP Request: ${req.reqNo} (${req.jpName})',
+          subtitle: 'Date: ${req.requestDate} | Items: ${req.items.length}',
+          deletedAt: DateTime.now().toIso8601String(),
+          rawData: req.toMap(),
+        ),
+      );
+    });
+    _saveData();
+    _syncWithCloud(silent: true);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('JP Request moved to Recycle Bin.')));
+    }
   }
 
   void _openDirectIssueDialog() {
@@ -1948,7 +2301,9 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (context, setDState) {
-          final displayList = _filterCatalog(qSearch);
+          final freqMap = _getRoutineFrequencyMapForJp(selJp);
+          final sortedCatalog = _sortCatalogForJp(catalog, selJp);
+          final displayList = _filterCatalog(qSearch, source: sortedCatalog);
           return AlertDialog(
             title: const Text('Direct Issue to JP (No Request)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
             content: SizedBox(
@@ -1978,17 +2333,36 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                               final isChecked = chk[item.id] ?? false;
                               final ctrl = qCtrls[item.id]!;
                               final curStock = _getItemCurrentStock(item.id);
+                              final isRoutine = (freqMap[item.id] ?? 0) > 0;
 
                               return Container(
                                 margin: const EdgeInsets.only(bottom: 4),
                                 padding: const EdgeInsets.all(4),
-                                color: isChecked ? const Color(0xFFFFF7ED) : Colors.transparent,
+                                color: isChecked ? const Color(0xFFFFF7ED) : (isRoutine ? const Color(0xFFF0F9FF) : Colors.transparent),
                                 child: Column(
                                   children: [
                                     Row(
                                       children: [
                                         Checkbox(value: isChecked, onChanged: (v) => setDState(() => chk[item.id] = v ?? false)),
-                                        Expanded(child: Text('${item.name} (Stock: $curStock ${item.uom})', style: TextStyle(fontWeight: isChecked ? FontWeight.bold : FontWeight.normal, fontSize: 12))),
+                                        Expanded(
+                                          child: Row(
+                                            children: [
+                                              if (isRoutine)
+                                                Container(
+                                                  margin: const EdgeInsets.only(right: 5),
+                                                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                                                  decoration: BoxDecoration(color: const Color(0xFF0B2545), borderRadius: BorderRadius.circular(4)),
+                                                  child: const Text('ROUTINE', style: TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold)),
+                                                ),
+                                              Expanded(
+                                                child: Text(
+                                                  '${item.name} (Stock: $curStock ${item.uom})',
+                                                  style: TextStyle(fontWeight: isChecked || isRoutine ? FontWeight.bold : FontWeight.normal, fontSize: 12),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
                                         if (isChecked) ...[
                                           IconButton(
                                             icon: const Icon(Icons.remove_circle, size: 18, color: Colors.red),
@@ -2283,9 +2657,6 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
     final locCtrl = TextEditingController(text: isEdit ? existingJp.location : '');
     final userCtrl = TextEditingController(text: isEdit ? existingJp.username : '');
     final passCtrl = TextEditingController(text: isEdit ? existingJp.password : '1234');
-    final locFocus = FocusNode();
-    final userFocus = FocusNode();
-    final passFocus = FocusNode();
     String err = '';
 
     if (!mounted) return;
@@ -2334,9 +2705,6 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
             });
             _saveData();
             _syncWithCloud(silent: true);
-            locFocus.dispose();
-            userFocus.dispose();
-            passFocus.dispose();
             Navigator.pop(ctx);
             ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(isEdit ? 'JP Account Updated!' : 'New JP Account Saved!')));
           }
@@ -2350,29 +2718,26 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                   controller: nameCtrl,
                   autofocus: true,
                   textInputAction: TextInputAction.next,
-                  onSubmitted: (_) => locFocus.requestFocus(),
+                  onSubmitted: (_) => FocusScope.of(context).nextFocus(),
                   decoration: const InputDecoration(labelText: 'JP Name *', hintText: 'e.g. JP-Alpha (Site 1)'),
                 ),
                 const SizedBox(height: 6),
                 TextField(
                   controller: locCtrl,
-                  focusNode: locFocus,
                   textInputAction: TextInputAction.next,
-                  onSubmitted: (_) => userFocus.requestFocus(),
+                  onSubmitted: (_) => FocusScope.of(context).nextFocus(),
                   decoration: const InputDecoration(labelText: 'Location / Line', hintText: 'e.g. Yard 1'),
                 ),
                 const SizedBox(height: 6),
                 TextField(
                   controller: userCtrl,
-                  focusNode: userFocus,
                   textInputAction: TextInputAction.next,
-                  onSubmitted: (_) => passFocus.requestFocus(),
+                  onSubmitted: (_) => FocusScope.of(context).nextFocus(),
                   decoration: const InputDecoration(labelText: 'Login Username *', hintText: 'Enter login username'),
                 ),
                 const SizedBox(height: 6),
                 TextField(
                   controller: passCtrl,
-                  focusNode: passFocus,
                   textInputAction: TextInputAction.done,
                   onSubmitted: (_) => saveJp(),
                   decoration: InputDecoration(
@@ -2384,15 +2749,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
               ],
             ),
             actions: [
-              TextButton(
-                onPressed: () {
-                  locFocus.dispose();
-                  userFocus.dispose();
-                  passFocus.dispose();
-                  Navigator.pop(ctx);
-                },
-                child: const Text('Cancel'),
-              ),
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
               ElevatedButton(onPressed: saveJp, child: const Text('Save')),
             ],
           );
@@ -3029,7 +3386,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
   }
 
 // =====================================================================
-// JP PORTAL, MANAGEMENT AUDIT, RECYCLE BIN & SETTINGS
+// JP PORTAL (ROUTINE ITEMS + EDIT + DELETE REQUEST), MANAGEMENT & SETTINGS
 // =====================================================================
 
   Widget _buildJpPortalScreen() {
@@ -3039,84 +3396,149 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
     return DefaultTabController(
       length: 2,
       child: Scaffold(
-        appBar: const TabBar(
-          labelColor: Color(0xFF0B2545),
-          tabs: [
-            Tab(icon: Icon(Icons.assignment, size: 18), text: 'My Material Requests'),
-            Tab(icon: Icon(Icons.inventory, size: 18), text: 'Received / Issued Ledger'),
-          ],
-        ),
         floatingActionButton: FloatingActionButton.extended(
           backgroundColor: const Color(0xFFF25F22),
           icon: const Icon(Icons.add, color: Colors.white),
           label: const Text('Create Material Request', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
           onPressed: () => _openJpCreateOrEditRequestDialog(),
         ),
-        body: TabBarView(
+        body: Column(
           children: [
-            myReqs.isEmpty
-                ? Center(child: Text('No Requisitions created yet for $_loggedJpName.'))
-                : ListView.builder(
-                    padding: const EdgeInsets.fromLTRB(10, 10, 10, 80),
-                    itemCount: myReqs.length,
-                    itemBuilder: (ctx, idx) {
-                      final req = myReqs[myReqs.length - 1 - idx];
-                      Color stColor = req.status == 'Issued' ? Colors.green : (req.status == 'Partial' ? Colors.blue : Colors.orange);
-                      return Container(
-                        margin: const EdgeInsets.only(bottom: 8),
-                        decoration: _cardTouchStyle(req.id),
-                        child: ExpansionTile(
-                          onExpansionChanged: (_) => _toggleTouch(req.id),
-                          title: Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Text('Req #: ${req.reqNo}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                              Chip(label: Text(req.status, style: TextStyle(color: stColor, fontSize: 10, fontWeight: FontWeight.bold)), backgroundColor: stColor.withOpacity(0.12)),
-                            ],
-                          ),
-                          subtitle: Text('Date: ${req.requestDate} | Needed By: ${req.requiredByDate}\nItems: ${req.items.length}', style: const TextStyle(fontSize: 11)),
-                          children: [
-                            ...req.items.map((i) => ListTile(
-                                  dense: true,
-                                  title: Text('${i.itemName} - ${i.reqQty} ${i.uom}'),
-                                  subtitle: Text('Issued: ${i.issuedQty} ${i.uom}${i.itemRemarks.isNotEmpty ? " | Note: ${i.itemRemarks}" : ""}'),
-                                )),
-                            if (req.status == 'Pending')
-                              Padding(
-                                padding: const EdgeInsets.all(8.0),
-                                child: Align(
-                                  alignment: Alignment.centerRight,
-                                  child: ElevatedButton.icon(
-                                    icon: const Icon(Icons.edit, size: 14),
-                                    label: const Text('Edit / Adjust Request'),
-                                    onPressed: () => _openJpCreateOrEditRequestDialog(existingReq: req),
-                                  ),
+            const Material(
+              color: Colors.white,
+              elevation: 1,
+              child: TabBar(
+                labelColor: Color(0xFF0B2545),
+                indicatorColor: Color(0xFFF25F22),
+                tabs: [
+                  Tab(icon: Icon(Icons.assignment, size: 18), text: 'My Material Requests'),
+                  Tab(icon: Icon(Icons.inventory, size: 18), text: 'Issued Material Ledger'),
+                ],
+              ),
+            ),
+            Expanded(
+              child: TabBarView(
+                children: [
+                  myReqs.isEmpty
+                      ? Center(child: Text('No Requisitions created yet for $_loggedJpName.'))
+                      : ListView.builder(
+                          padding: const EdgeInsets.fromLTRB(10, 10, 10, 80),
+                          itemCount: myReqs.length,
+                          itemBuilder: (ctx, idx) {
+                            final req = myReqs[myReqs.length - 1 - idx];
+                            Color stColor = req.status == 'Issued' ? Colors.green : (req.status == 'Partial' ? Colors.blue : Colors.orange);
+                            final canEdit = req.status != 'Issued';
+                            final canDelete = req.status == 'Pending';
+
+                            return Container(
+                              margin: const EdgeInsets.only(bottom: 8),
+                              decoration: _cardTouchStyle(req.id),
+                              child: ExpansionTile(
+                                onExpansionChanged: (_) => _toggleTouch(req.id),
+                                title: Row(
+                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Expanded(child: Text('Req #: ${req.reqNo}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13))),
+                                    Chip(label: Text(req.status, style: TextStyle(color: stColor, fontSize: 10, fontWeight: FontWeight.bold)), backgroundColor: stColor.withOpacity(0.12)),
+                                  ],
                                 ),
+                                subtitle: Text('Date: ${req.requestDate} | Needed By: ${req.requiredByDate}\nItems: ${req.items.length}', style: const TextStyle(fontSize: 11)),
+                                children: [
+                                  ...req.items.map((i) => ListTile(
+                                        dense: true,
+                                        title: Text('${i.itemName} - Req: ${i.reqQty} ${i.uom}'),
+                                        subtitle: Text('Issued: ${i.issuedQty} ${i.uom}${i.itemRemarks.isNotEmpty ? " | Note: ${i.itemRemarks}" : ""}'),
+                                      )),
+                                  if (canEdit || canDelete)
+                                    Padding(
+                                      padding: const EdgeInsets.all(8.0),
+                                      child: Row(
+                                        mainAxisAlignment: MainAxisAlignment.end,
+                                        children: [
+                                          if (canDelete)
+                                            OutlinedButton.icon(
+                                              style: OutlinedButton.styleFrom(foregroundColor: Colors.red),
+                                              icon: const Icon(Icons.delete, size: 14),
+                                              label: const Text('Delete Request', style: TextStyle(fontSize: 11)),
+                                              onPressed: () => _deleteJpOwnRequest(req),
+                                            ),
+                                          if (canDelete && canEdit) const SizedBox(width: 8),
+                                          if (canEdit)
+                                            ElevatedButton.icon(
+                                              icon: const Icon(Icons.edit, size: 14),
+                                              label: const Text('Edit Qty / Items', style: TextStyle(fontSize: 11)),
+                                              onPressed: () => _openJpCreateOrEditRequestDialog(existingReq: req),
+                                            ),
+                                        ],
+                                      ),
+                                    ),
+                                ],
                               ),
-                          ],
+                            );
+                          },
                         ),
-                      );
-                    },
-                  ),
-            myTx.isEmpty
-                ? Center(child: Text('No material issued yet to $_loggedJpName.'))
-                : ListView.builder(
-                    padding: const EdgeInsets.fromLTRB(10, 10, 10, 80),
-                    itemCount: myTx.length,
-                    itemBuilder: (ctx, idx) {
-                      final t = myTx[myTx.length - 1 - idx];
-                      return Card(
-                        child: ListTile(
-                          title: Text('${t.itemName} - ${t.qty} ${t.uom}${t.serialNo.isNotEmpty ? " (Sr: ${t.serialNo})" : ""}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                          subtitle: Text('Date: ${t.date} | Type: ${t.type}${t.isReturnable ? (t.isReturned ? " | Returned" : " | Return Due: ${t.returnDueDate}") : ""}'),
+                  myTx.isEmpty
+                      ? Center(child: Text('No material issued yet to $_loggedJpName.'))
+                      : ListView.builder(
+                          padding: const EdgeInsets.fromLTRB(10, 10, 10, 80),
+                          itemCount: myTx.length,
+                          itemBuilder: (ctx, idx) {
+                            final t = myTx[myTx.length - 1 - idx];
+                            return Card(
+                              child: ListTile(
+                                title: Text('${t.itemName} - ${t.qty} ${t.uom}${t.serialNo.isNotEmpty ? " (Sr: ${t.serialNo})" : ""}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                                subtitle: Text('Date: ${t.date} | Type: ${t.type}${t.isReturnable ? (t.isReturned ? " | Returned" : " | Return Due: ${t.returnDueDate}") : ""}'),
+                              ),
+                            );
+                          },
                         ),
-                      );
-                    },
-                  ),
+                ],
+              ),
+            ),
           ],
         ),
       ),
     );
+  }
+
+  Future<void> _deleteJpOwnRequest(JpRequisition req) async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete Request?'),
+        content: Text('Delete request "${req.reqNo}" (${req.requestDate})? It will also be removed from Store & Cloud.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.red, foregroundColor: Colors.white),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true) return;
+
+    setState(() {
+      jpRequisitions.removeWhere((r) => r.id == req.id);
+      if (!deletedJpReqIds.contains(req.id)) deletedJpReqIds.add(req.id);
+      recycleBin.insert(
+        0,
+        TrashItem(
+          id: req.id,
+          type: 'JP_REQUISITION',
+          title: 'JP Request: ${req.reqNo} (${req.jpName})',
+          subtitle: 'Deleted by JP | Date: ${req.requestDate}',
+          deletedAt: DateTime.now().toIso8601String(),
+          rawData: req.toMap(),
+        ),
+      );
+    });
+    await _saveData();
+    await _syncWithCloud(silent: false);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Request deleted and synced with Cloud!')));
+    }
   }
 
   void _openJpCreateOrEditRequestDialog({JpRequisition? existingReq}) {
@@ -3125,16 +3547,21 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
     String needDate = isEdit ? existingReq.requiredByDate : DateFormat('yyyy-MM-dd').format(DateTime.now().add(const Duration(days: 2)));
     String qSearch = '';
 
+    final freqMap = _getRoutineFrequencyMapForJp(_loggedJpName);
+    final sortedCatalog = _sortCatalogForJp(catalog, _loggedJpName);
+
     final Map<String, bool> chk = {};
     final Map<String, TextEditingController> qCtrls = {};
     final Map<String, TextEditingController> remCtrls = {};
     final Map<String, String> uomMap = {};
+    final Map<String, double> issuedMap = {};
 
     for (var catItem in catalog) {
       chk[catItem.id] = false;
       qCtrls[catItem.id] = TextEditingController(text: '1');
       remCtrls[catItem.id] = TextEditingController();
       uomMap[catItem.id] = catItem.uom;
+      issuedMap[catItem.id] = 0.0;
     }
 
     if (isEdit) {
@@ -3143,6 +3570,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
         qCtrls.putIfAbsent(line.itemId, () => TextEditingController()).text = line.reqQty.toString();
         remCtrls.putIfAbsent(line.itemId, () => TextEditingController()).text = line.itemRemarks;
         uomMap[line.itemId] = line.uom;
+        issuedMap[line.itemId] = line.issuedQty;
       }
     }
 
@@ -3150,9 +3578,9 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (context, setDState) {
-          final displayList = _filterCatalog(qSearch);
+          final displayList = _filterCatalog(qSearch, source: sortedCatalog);
           return AlertDialog(
-            title: Text(isEdit ? 'Edit Material Request' : 'New Material Request', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+            title: Text(isEdit ? 'Edit Material Request (${existingReq.reqNo})' : 'New Material Request', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
             content: SizedBox(
               width: 600,
               height: 520,
@@ -3191,23 +3619,56 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                               final ctrl = qCtrls[item.id]!;
                               final remCtrl = remCtrls[item.id]!;
                               final selectedUom = uomMap[item.id] ?? item.uom;
+                              final alreadyIssued = issuedMap[item.id] ?? 0.0;
+                              final isRoutine = (freqMap[item.id] ?? 0) > 0;
 
                               return Container(
                                 margin: const EdgeInsets.only(bottom: 4),
                                 padding: const EdgeInsets.all(4),
-                                color: isChecked ? const Color(0xFFFFF7ED) : Colors.transparent,
+                                color: isChecked ? const Color(0xFFFFF7ED) : (isRoutine ? const Color(0xFFF0F9FF) : Colors.transparent),
                                 child: Column(
                                   children: [
                                     Row(
                                       children: [
-                                        Checkbox(value: isChecked, onChanged: (v) => setDState(() => chk[item.id] = v ?? false)),
-                                        Expanded(child: Text('${item.name} (${item.category})', style: TextStyle(fontWeight: isChecked ? FontWeight.bold : FontWeight.normal, fontSize: 12))),
+                                        Checkbox(
+                                          value: isChecked,
+                                          onChanged: alreadyIssued > 0
+                                              ? null
+                                              : (v) => setDState(() => chk[item.id] = v ?? false),
+                                        ),
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment: CrossAxisAlignment.start,
+                                            children: [
+                                              Row(
+                                                children: [
+                                                  if (isRoutine)
+                                                    Container(
+                                                      margin: const EdgeInsets.only(right: 5),
+                                                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                                                      decoration: BoxDecoration(color: const Color(0xFF0B2545), borderRadius: BorderRadius.circular(4)),
+                                                      child: const Text('ROUTINE', style: TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold)),
+                                                    ),
+                                                  Expanded(
+                                                    child: Text(
+                                                      '${item.name} (${item.category})',
+                                                      style: TextStyle(fontWeight: isChecked || isRoutine ? FontWeight.bold : FontWeight.normal, fontSize: 12),
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                              if (alreadyIssued > 0)
+                                                Text('Already Issued: $alreadyIssued $selectedUom', style: const TextStyle(fontSize: 10, color: Colors.green)),
+                                            ],
+                                          ),
+                                        ),
                                         if (isChecked) ...[
                                           IconButton(
                                             icon: const Icon(Icons.remove_circle, size: 18, color: Colors.red),
                                             onPressed: () {
                                               double q = double.tryParse(ctrl.text) ?? 1;
-                                              if (q > 1) {
+                                              double minAllowed = alreadyIssued > 0 ? alreadyIssued : 1;
+                                              if (q > minAllowed) {
                                                 ctrl.text = (q - 1).toStringAsFixed(0);
                                                 setDState(() {});
                                               }
@@ -3258,8 +3719,17 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                   for (var item in catalog) {
                     if (chk[item.id] == true) {
                       double q = double.tryParse(qCtrls[item.id]?.text ?? '0') ?? 0;
+                      double issued = issuedMap[item.id] ?? 0.0;
+                      if (q < issued) q = issued;
                       if (q > 0) {
-                        lines.add(JpReqLine(itemId: item.id, itemName: item.name, uom: uomMap[item.id] ?? item.uom, reqQty: q, itemRemarks: remCtrls[item.id]?.text.trim() ?? ''));
+                        lines.add(JpReqLine(
+                          itemId: item.id,
+                          itemName: item.name,
+                          uom: uomMap[item.id] ?? item.uom,
+                          reqQty: q,
+                          issuedQty: issued,
+                          itemRemarks: remCtrls[item.id]?.text.trim() ?? '',
+                        ));
                       }
                     }
                   }
@@ -3270,6 +3740,9 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                       existingReq.items = lines;
                       existingReq.isEdited = true;
                       existingReq.lastEditedAt = DateFormat('hh:mm a').format(DateTime.now());
+                      bool allFull = lines.every((l) => l.issuedQty >= l.reqQty);
+                      bool anyIssued = lines.any((l) => l.issuedQty > 0);
+                      existingReq.status = allFull ? 'Issued' : (anyIssued ? 'Partial' : 'Pending');
                       existingReq.updatedAt = DateTime.now().toIso8601String();
                     } else {
                       jpRequisitions.add(JpRequisition(
@@ -3284,7 +3757,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                     }
                   });
                   _saveData();
-                  _syncWithCloud(silent: true);
+                  _syncWithCloud(silent: false);
                   Navigator.pop(ctx);
                 },
                 child: Text(isEdit ? 'Save Adjustments' : 'Send to Store'),
@@ -3385,23 +3858,23 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                                     recycleBin.removeWhere((t) => t.id == item.id);
                                     if (item.type == 'ITEM') {
                                       deletedItemIds.remove(item.id);
-                                      final restored = CatalogItem.fromMap(item.rawData)..updatedAt = DateTime.now().toIso8601String();
-                                      catalog.add(restored);
+                                      catalog.add(CatalogItem.fromMap(item.rawData)..updatedAt = DateTime.now().toIso8601String());
                                     }
                                     if (item.type == 'JP') {
                                       deletedJpIds.remove(item.id);
-                                      final restored = JpProfile.fromMap(item.rawData)..updatedAt = DateTime.now().toIso8601String();
-                                      jpList.add(restored);
+                                      jpList.add(JpProfile.fromMap(item.rawData)..updatedAt = DateTime.now().toIso8601String());
                                     }
                                     if (item.type == 'REQUISITION') {
                                       deletedReqIds.remove(item.id);
-                                      final restored = MaterialRequisition.fromMap(item.rawData)..updatedAt = DateTime.now().toIso8601String();
-                                      requisitions.add(restored);
+                                      requisitions.add(MaterialRequisition.fromMap(item.rawData)..updatedAt = DateTime.now().toIso8601String());
                                     }
                                     if (item.type == 'TX') {
                                       deletedTxIds.remove(item.id);
-                                      final restored = StoreTx.fromMap(item.rawData)..updatedAt = DateTime.now().toIso8601String();
-                                      transactions.add(restored);
+                                      transactions.add(StoreTx.fromMap(item.rawData)..updatedAt = DateTime.now().toIso8601String());
+                                    }
+                                    if (item.type == 'JP_REQUISITION') {
+                                      deletedJpReqIds.remove(item.id);
+                                      jpRequisitions.add(JpRequisition.fromMap(item.rawData)..updatedAt = DateTime.now().toIso8601String());
                                     }
                                   });
                                   _saveData();
@@ -3596,25 +4069,45 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
         const SizedBox(height: 10),
         TextField(
           controller: _settingsUrlCtrl,
-          decoration: const InputDecoration(labelText: 'Firebase URL', hintText: 'https://your-app.firebaseio.com'),
+          decoration: const InputDecoration(labelText: 'Firebase URL', hintText: 'https://saari-store-default-rtdb.firebaseio.com'),
         ),
         const SizedBox(height: 8),
         TextField(
           controller: _settingsKeyCtrl,
-          decoration: const InputDecoration(labelText: 'Branch Key', hintText: 'e.g. saari_general_store'),
+          decoration: const InputDecoration(labelText: 'Branch Key', hintText: 'saari_general_store'),
         ),
         const SizedBox(height: 10),
-        ElevatedButton.icon(
-          icon: const Icon(Icons.cloud_sync),
-          label: const Text('Save Firebase & Test Connection'),
-          onPressed: () {
-            setState(() {
-              _firebaseUrl = _settingsUrlCtrl.text.trim();
-              _cloudStoreId = _settingsKeyCtrl.text.trim();
-            });
-            _saveData();
-            _syncWithCloud(silent: false);
-          },
+        Row(
+          children: [
+            Expanded(
+              child: ElevatedButton.icon(
+                icon: const Icon(Icons.cloud_sync),
+                label: const Text('Save Firebase & Test Connection'),
+                onPressed: () {
+                  setState(() {
+                    _firebaseUrl = _settingsUrlCtrl.text.trim();
+                    _cloudStoreId = _settingsKeyCtrl.text.trim().isEmpty ? _defaultCloudStoreId : _settingsKeyCtrl.text.trim();
+                  });
+                  _saveData();
+                  _syncWithCloud(silent: false);
+                },
+              ),
+            ),
+            const SizedBox(width: 8),
+            OutlinedButton(
+              onPressed: () {
+                setState(() {
+                  _firebaseUrl = _defaultFirebaseUrl;
+                  _cloudStoreId = _defaultCloudStoreId;
+                  _settingsUrlCtrl.text = _defaultFirebaseUrl;
+                  _settingsKeyCtrl.text = _defaultCloudStoreId;
+                });
+                _saveData();
+                _syncWithCloud(silent: false);
+              },
+              child: const Text('Default URL'),
+            ),
+          ],
         ),
         const Divider(height: 24),
         ListTile(
@@ -3689,6 +4182,48 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                       onPressed: () {
                         if (nCtrl.text.trim().isNotEmpty) {
                           setState(() => _managementPin = nCtrl.text.trim());
+                          _saveData();
+                          Navigator.pop(ctx);
+                        }
+                      },
+                      child: const Text('Save'),
+                    ),
+                  ],
+                ),
+              );
+            },
+            child: const Text('Change'),
+          ),
+        ),
+        ListTile(
+          title: const Text('Master Recovery Key (For Password Reset)', style: TextStyle(fontWeight: FontWeight.bold)),
+          subtitle: Text('Current Key: $_recoveryKey'),
+          trailing: ElevatedButton(
+            onPressed: () {
+              final nCtrl = TextEditingController(text: _recoveryKey);
+              showDialog(
+                context: context,
+                builder: (ctx) => AlertDialog(
+                  title: const Text('Change Master Recovery Key'),
+                  content: TextField(
+                    controller: nCtrl,
+                    autofocus: true,
+                    textInputAction: TextInputAction.done,
+                    decoration: const InputDecoration(labelText: 'New Master Recovery Key', hintText: 'Enter secret recovery key'),
+                    onSubmitted: (_) {
+                      if (nCtrl.text.trim().isNotEmpty) {
+                        setState(() => _recoveryKey = nCtrl.text.trim());
+                        _saveData();
+                        Navigator.pop(ctx);
+                      }
+                    },
+                  ),
+                  actions: [
+                    TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+                    ElevatedButton(
+                      onPressed: () {
+                        if (nCtrl.text.trim().isNotEmpty) {
+                          setState(() => _recoveryKey = nCtrl.text.trim());
                           _saveData();
                           Navigator.pop(ctx);
                         }
