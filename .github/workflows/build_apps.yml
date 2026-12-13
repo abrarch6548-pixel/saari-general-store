@@ -24,8 +24,21 @@ jobs:
         with:
           channel: 'stable'
 
-      - name: Generate Android Files
-        run: flutter create . --project-name saari_store --platforms=android --org com.saari.store
+      - name: Generate Android Files & Add Internet Permission
+        run: |
+          flutter create . --project-name saari_store --platforms=android --org com.saari.store
+          python3 -c '
+          p = "android/app/src/main/AndroidManifest.xml"
+          s = open(p).read()
+          perms = ""
+          if "android.permission.INTERNET" not in s:
+              perms += "    <uses-permission android:name=\"android.permission.INTERNET\"/>\n"
+          if "android.permission.ACCESS_NETWORK_STATE" not in s:
+              perms += "    <uses-permission android:name=\"android.permission.ACCESS_NETWORK_STATE\"/>\n"
+          if perms:
+              s = s.replace("<application", perms + "    <application", 1)
+              open(p, "w").write(s)
+          '
 
       - name: Install Packages
         run: flutter pub get
