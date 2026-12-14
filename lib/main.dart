@@ -5,11 +5,14 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:excel/excel.dart' as xls;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:pdf/pdf.dart';
+import 'package:pdf/widgets.dart' as pw;
 import 'package:uuid/uuid.dart';
 
 void main() {
@@ -103,9 +106,101 @@ class RequisitionLine {
       );
 }
 
+class SentOutItem {
+  String id, itemId, itemName, serialNo, uom, sentDate, purpose, remarks, returnedDate;
+  double qty;
+  bool isReturned;
+  SentOutItem({
+    required this.id,
+    this.itemId = '',
+    required this.itemName,
+    this.serialNo = '',
+    this.uom = 'Pcs',
+    required this.qty,
+    required this.sentDate,
+    required this.purpose,
+    this.remarks = '',
+    this.isReturned = false,
+    this.returnedDate = '',
+  });
+  Map<String, dynamic> toMap() => {
+        'id': id,
+        'itemId': itemId,
+        'itemName': itemName,
+        'serialNo': serialNo,
+        'uom': uom,
+        'qty': qty,
+        'sentDate': sentDate,
+        'purpose': purpose,
+        'remarks': remarks,
+        'isReturned': isReturned,
+        'returnedDate': returnedDate,
+      };
+  factory SentOutItem.fromMap(Map<String, dynamic> m) => SentOutItem(
+        id: m['id'] ?? '',
+        itemId: m['itemId'] ?? '',
+        itemName: m['itemName'] ?? '',
+        serialNo: m['serialNo'] ?? '',
+        uom: m['uom'] ?? 'Pcs',
+        qty: (m['qty'] as num?)?.toDouble() ?? 1.0,
+        sentDate: m['sentDate'] ?? '',
+        purpose: m['purpose'] ?? '',
+        remarks: m['remarks'] ?? '',
+        isReturned: m['isReturned'] ?? false,
+        returnedDate: m['returnedDate'] ?? '',
+      );
+}
+
+class ReturnRequestLine {
+  String sentItemId, sourceReqId, sourceReqNo, itemName, serialNo, uom, sentDate, purpose, remarks;
+  double qty;
+  bool isReturnedBack;
+  ReturnRequestLine({
+    required this.sentItemId,
+    required this.sourceReqId,
+    required this.sourceReqNo,
+    required this.itemName,
+    this.serialNo = '',
+    this.uom = 'Pcs',
+    required this.qty,
+    required this.sentDate,
+    required this.purpose,
+    this.remarks = '',
+    this.isReturnedBack = false,
+  });
+  Map<String, dynamic> toMap() => {
+        'sentItemId': sentItemId,
+        'sourceReqId': sourceReqId,
+        'sourceReqNo': sourceReqNo,
+        'itemName': itemName,
+        'serialNo': serialNo,
+        'uom': uom,
+        'qty': qty,
+        'sentDate': sentDate,
+        'purpose': purpose,
+        'remarks': remarks,
+        'isReturnedBack': isReturnedBack,
+      };
+  factory ReturnRequestLine.fromMap(Map<String, dynamic> m) => ReturnRequestLine(
+        sentItemId: m['sentItemId'] ?? '',
+        sourceReqId: m['sourceReqId'] ?? '',
+        sourceReqNo: m['sourceReqNo'] ?? '',
+        itemName: m['itemName'] ?? '',
+        serialNo: m['serialNo'] ?? '',
+        uom: m['uom'] ?? 'Pcs',
+        qty: (m['qty'] as num?)?.toDouble() ?? 1.0,
+        sentDate: m['sentDate'] ?? '',
+        purpose: m['purpose'] ?? '',
+        remarks: m['remarks'] ?? '',
+        isReturnedBack: m['isReturnedBack'] ?? false,
+      );
+}
+
 class MaterialRequisition {
   String id, reqNo, date, targetStore, status, remarks, updatedAt;
   List<RequisitionLine> items;
+  List<SentOutItem> sentItems;
+  List<ReturnRequestLine> returnRequests;
   MaterialRequisition({
     required this.id,
     required this.reqNo,
@@ -114,8 +209,11 @@ class MaterialRequisition {
     this.status = 'Sent',
     this.remarks = '',
     required this.items,
+    List<SentOutItem>? sentItems,
+    List<ReturnRequestLine>? returnRequests,
     required this.updatedAt,
-  });
+  })  : sentItems = sentItems ?? [],
+        returnRequests = returnRequests ?? [];
   Map<String, dynamic> toMap() => {
         'id': id,
         'reqNo': reqNo,
@@ -124,6 +222,8 @@ class MaterialRequisition {
         'status': status,
         'remarks': remarks,
         'items': items.map((i) => i.toMap()).toList(),
+        'sentItems': sentItems.map((s) => s.toMap()).toList(),
+        'returnRequests': returnRequests.map((r) => r.toMap()).toList(),
         'updatedAt': updatedAt,
       };
   factory MaterialRequisition.fromMap(Map<String, dynamic> m) => MaterialRequisition(
@@ -134,6 +234,8 @@ class MaterialRequisition {
         status: m['status'] ?? 'Sent',
         remarks: m['remarks'] ?? '',
         items: (m['items'] as List? ?? []).whereType<Map>().map((i) => RequisitionLine.fromMap(Map<String, dynamic>.from(i))).toList(),
+        sentItems: (m['sentItems'] as List? ?? []).whereType<Map>().map((s) => SentOutItem.fromMap(Map<String, dynamic>.from(s))).toList(),
+        returnRequests: (m['returnRequests'] as List? ?? []).whereType<Map>().map((r) => ReturnRequestLine.fromMap(Map<String, dynamic>.from(r))).toList(),
         updatedAt: m['updatedAt'] ?? '',
       );
 }
@@ -336,6 +438,21 @@ class TrashItem {
       );
 }
 
+class _ExportSection {
+  final String title;
+  final List<String> headers;
+  final List<List<String>> rows;
+  final List<double> colWidths;
+  final Set<int> leftAlignCols;
+  const _ExportSection({
+    required this.title,
+    required this.headers,
+    required this.rows,
+    required this.colWidths,
+    this.leftAlignCols = const {},
+  });
+}
+
 class MainStoreScreen extends StatefulWidget {
   const MainStoreScreen({super.key});
   @override
@@ -346,8 +463,10 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
   static const String _defaultFirebaseUrl = 'https://saari-store-default-rtdb.firebaseio.com';
   static const String _defaultCloudStoreId = 'saari_general_store';
 
-  String _activeRole = 'NONE'; // 'NONE', 'STORE', 'JP', 'MANAGEMENT'
+  String _activeRole = 'NONE';
   String _loggedJpName = '';
+  String _rememberedJpName = '';
+  String _rememberedJpUsername = '';
   int _navIndex = 0;
   Timer? _autoSyncTimer;
 
@@ -376,8 +495,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
   String _firebaseUrl = _defaultFirebaseUrl;
   String _cloudStoreId = _defaultCloudStoreId;
 
-  // Connection & Sync Status
-  String _cloudConnectionState = 'SYNCING'; // SYNCING, ONLINE, RECONNECTED, OFFLINE, NOT_CONFIGURED
+  String _cloudConnectionState = 'SYNCING';
   String _lastSyncStatus = 'Connecting to Firebase...';
   String _lastSyncTime = '';
   String _lastSyncError = '';
@@ -545,6 +663,21 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
           transactions.removeWhere((t) => deletedTxIds.contains(t.id));
           requisitions.removeWhere((r) => deletedReqIds.contains(r.id));
           jpRequisitions.removeWhere((q) => deletedJpReqIds.contains(q.id));
+
+          // Restore JP auto-login session if saved locally on this device
+          _rememberedJpName = data['rememberedJpName']?.toString() ?? '';
+          _rememberedJpUsername = data['rememberedJpUsername']?.toString() ?? '';
+          if (_rememberedJpUsername.trim().isNotEmpty) {
+            final match = jpList.where((j) => j.username.trim().toLowerCase() == _rememberedJpUsername.trim().toLowerCase());
+            if (match.isNotEmpty) {
+              _activeRole = 'JP';
+              _loggedJpName = match.first.name;
+              _rememberedJpName = match.first.name;
+            } else if (_rememberedJpName.trim().isNotEmpty) {
+              _activeRole = 'JP';
+              _loggedJpName = _rememberedJpName;
+            }
+          }
         });
       } else {
         _loadDefaultSeed();
@@ -588,6 +721,8 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
         'recoveryKey': _recoveryKey,
         'firebaseUrl': _firebaseUrl,
         'cloudStoreId': _cloudStoreId,
+        'rememberedJpName': _rememberedJpName,
+        'rememberedJpUsername': _rememberedJpUsername,
       }));
     } catch (_) {}
   }
@@ -601,6 +736,369 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
       }
     }
     return stock;
+  }
+
+  // =====================================================================
+  // PROFESSIONAL EXCEL (.xlsx) & PDF (.pdf) EXPORT ENGINE
+  // =====================================================================
+
+  String _fmtPrettyDate(String raw) {
+    final dt = DateTime.tryParse(raw.trim());
+    if (dt == null) return raw;
+    return DateFormat('dd-MMM-yyyy').format(dt);
+  }
+
+  String _fmtQty(double q) {
+    if (q % 1 == 0) return q.toInt().toString();
+    return q.toStringAsFixed(1);
+  }
+
+  String _calcCentralLineStatus(MaterialRequisition req, RequisitionLine l) {
+    if (l.receivedQty >= l.reqQty && l.reqQty > 0) return 'Received';
+    if (l.receivedQty > 0) return 'Partial (${_fmtQty(l.receivedQty)}/${_fmtQty(l.reqQty)})';
+    final dt = DateTime.tryParse(req.date);
+    if (dt != null && DateTime.now().difference(dt).inDays > 10) return 'OVER 10 DAYS';
+    return 'Pending';
+  }
+
+  String _findReceivingDateForLine(MaterialRequisition req, RequisitionLine l) {
+    for (int i = transactions.length - 1; i >= 0; i--) {
+      final t = transactions[i];
+      if (t.type == 'RECEIVE' && t.requisitionId == req.id && t.itemId == l.itemId) {
+        return _fmtPrettyDate(t.date);
+      }
+    }
+    return '';
+  }
+
+  bool _isRedStatus(String val) {
+    final u = val.toUpperCase();
+    return u.contains('OVER 10 DAYS') || u.contains('OUT OF STOCK') || u.contains('PENDING RETURN') || u.contains('OVERDUE');
+  }
+
+  bool _isGreenStatus(String val) {
+    final u = val.toUpperCase();
+    return u == 'RECEIVED' || u == 'RETURNED' || u == 'ISSUED' || u == 'IN STOCK' || u.startsWith('RETURNED (');
+  }
+
+  Future<File> _generateProfessionalExcel({
+    required Directory dir,
+    required String fileName,
+    required String sheetName,
+    required String reportTitle,
+    required String reportSubtitle,
+    required List<_ExportSection> sections,
+  }) async {
+    final excel = xls.Excel.createExcel();
+    final defaultSheet = excel.getDefaultSheet() ?? 'Sheet1';
+    excel.rename(defaultSheet, sheetName);
+    final sheet = excel[sheetName];
+
+    int maxCols = 1;
+    for (var s in sections) {
+      if (s.headers.length > maxCols) maxCols = s.headers.length;
+    }
+
+    for (int c = 0; c < maxCols; c++) {
+      double w = 18;
+      for (var s in sections) {
+        if (c < s.colWidths.length && s.colWidths[c] > w) {
+          w = s.colWidths[c];
+        }
+      }
+      sheet.setColumnWidth(c, w);
+    }
+
+    final navyBg = xls.ExcelColor.fromHexString('#0B2545');
+    final subBg = xls.ExcelColor.fromHexString('#EFF6FF');
+    final secBg = xls.ExcelColor.fromHexString('#1E3A5F');
+    final goldHex = xls.ExcelColor.fromHexString('#D97706');
+    final whiteHex = xls.ExcelColor.fromHexString('#FFFFFF');
+    final creamHex = xls.ExcelColor.fromHexString('#FAF8F2');
+    final borderHex = xls.ExcelColor.fromHexString('#CBD5E1');
+    final redHex = xls.ExcelColor.fromHexString('#B91C1C');
+    final greenHex = xls.ExcelColor.fromHexString('#15803D');
+    final blackHex = xls.ExcelColor.fromHexString('#0F172A');
+    final fontFam = xls.getFontFamily(xls.FontFamily.Calibri);
+
+    final bannerStyle = xls.CellStyle(
+      backgroundColorHex: navyBg,
+      fontColorHex: whiteHex,
+      bold: true,
+      fontSize: 13,
+      fontFamily: fontFam,
+      horizontalAlign: xls.HorizontalAlign.Center,
+      verticalAlign: xls.VerticalAlign.Center,
+      bottomBorder: xls.Border(borderStyle: xls.BorderStyle.Medium, borderColorHex: goldHex),
+    );
+
+    final subtitleStyle = xls.CellStyle(
+      backgroundColorHex: subBg,
+      fontColorHex: navyBg,
+      bold: true,
+      fontSize: 10,
+      fontFamily: fontFam,
+      horizontalAlign: xls.HorizontalAlign.Center,
+      verticalAlign: xls.VerticalAlign.Center,
+      bottomBorder: xls.Border(borderStyle: xls.BorderStyle.Thin, borderColorHex: borderHex),
+    );
+
+    final sectionTitleStyle = xls.CellStyle(
+      backgroundColorHex: secBg,
+      fontColorHex: whiteHex,
+      bold: true,
+      fontSize: 11,
+      fontFamily: fontFam,
+      horizontalAlign: xls.HorizontalAlign.Left,
+      verticalAlign: xls.VerticalAlign.Center,
+    );
+
+    final headerStyle = xls.CellStyle(
+      backgroundColorHex: navyBg,
+      fontColorHex: whiteHex,
+      bold: true,
+      fontSize: 11,
+      fontFamily: fontFam,
+      horizontalAlign: xls.HorizontalAlign.Center,
+      verticalAlign: xls.VerticalAlign.Center,
+      textWrapping: xls.TextWrapping.WrapText,
+      topBorder: xls.Border(borderStyle: xls.BorderStyle.Thin, borderColorHex: navyBg),
+      bottomBorder: xls.Border(borderStyle: xls.BorderStyle.Medium, borderColorHex: goldHex),
+      leftBorder: xls.Border(borderStyle: xls.BorderStyle.Thin, borderColorHex: secBg),
+      rightBorder: xls.Border(borderStyle: xls.BorderStyle.Thin, borderColorHex: secBg),
+    );
+
+    int r = 0;
+
+    sheet.setRowHeight(r, 28);
+    for (int c = 0; c < maxCols; c++) {
+      final cell = sheet.cell(xls.CellIndex.indexByColumnRow(columnIndex: c, rowIndex: r));
+      if (c == 0) cell.value = xls.TextCellValue(reportTitle);
+      cell.cellStyle = bannerStyle;
+    }
+    if (maxCols > 1) {
+      sheet.merge(xls.CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: r), xls.CellIndex.indexByColumnRow(columnIndex: maxCols - 1, rowIndex: r));
+    }
+    r++;
+
+    sheet.setRowHeight(r, 22);
+    for (int c = 0; c < maxCols; c++) {
+      final cell = sheet.cell(xls.CellIndex.indexByColumnRow(columnIndex: c, rowIndex: r));
+      if (c == 0) cell.value = xls.TextCellValue(reportSubtitle);
+      cell.cellStyle = subtitleStyle;
+    }
+    if (maxCols > 1) {
+      sheet.merge(xls.CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: r), xls.CellIndex.indexByColumnRow(columnIndex: maxCols - 1, rowIndex: r));
+    }
+    r += 2;
+
+    for (var sec in sections) {
+      if (sec.title.isNotEmpty) {
+        sheet.setRowHeight(r, 22);
+        final lastC = sec.headers.length - 1;
+        for (int c = 0; c <= lastC; c++) {
+          final cell = sheet.cell(xls.CellIndex.indexByColumnRow(columnIndex: c, rowIndex: r));
+          if (c == 0) cell.value = xls.TextCellValue(sec.title);
+          cell.cellStyle = sectionTitleStyle;
+        }
+        if (lastC > 0) {
+          sheet.merge(xls.CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: r), xls.CellIndex.indexByColumnRow(columnIndex: lastC, rowIndex: r));
+        }
+        r++;
+      }
+
+      sheet.setRowHeight(r, 28);
+      for (int c = 0; c < sec.headers.length; c++) {
+        final cell = sheet.cell(xls.CellIndex.indexByColumnRow(columnIndex: c, rowIndex: r));
+        cell.value = xls.TextCellValue(sec.headers[c]);
+        cell.cellStyle = headerStyle;
+      }
+      r++;
+
+      for (int rowIdx = 0; rowIdx < sec.rows.length; rowIdx++) {
+        sheet.setRowHeight(r, 22);
+        final rowVals = sec.rows[rowIdx];
+        final bg = (rowIdx % 2 == 0) ? whiteHex : creamHex;
+        for (int c = 0; c < sec.headers.length; c++) {
+          final val = c < rowVals.length ? rowVals[c] : '';
+          final cell = sheet.cell(xls.CellIndex.indexByColumnRow(columnIndex: c, rowIndex: r));
+          cell.value = xls.TextCellValue(val);
+          final isRed = _isRedStatus(val);
+          final isGreen = _isGreenStatus(val);
+          cell.cellStyle = xls.CellStyle(
+            backgroundColorHex: bg,
+            fontColorHex: isRed ? redHex : (isGreen ? greenHex : blackHex),
+            bold: isRed || isGreen,
+            fontSize: 10,
+            fontFamily: fontFam,
+            horizontalAlign: sec.leftAlignCols.contains(c) ? xls.HorizontalAlign.Left : xls.HorizontalAlign.Center,
+            verticalAlign: xls.VerticalAlign.Center,
+            textWrapping: xls.TextWrapping.WrapText,
+            topBorder: xls.Border(borderStyle: xls.BorderStyle.Dotted, borderColorHex: borderHex),
+            bottomBorder: xls.Border(borderStyle: xls.BorderStyle.Dotted, borderColorHex: borderHex),
+            leftBorder: xls.Border(borderStyle: xls.BorderStyle.Thin, borderColorHex: borderHex),
+            rightBorder: xls.Border(borderStyle: xls.BorderStyle.Thin, borderColorHex: borderHex),
+          );
+        }
+        r++;
+      }
+      r++;
+    }
+
+    final bytes = excel.save();
+    final file = File('${dir.path}/$fileName');
+    if (bytes != null) {
+      await file.writeAsBytes(bytes, flush: true);
+    }
+    return file;
+  }
+
+  Future<File> _generateProfessionalPdf({
+    required Directory dir,
+    required String fileName,
+    required String reportTitle,
+    required String reportSubtitle,
+    required List<_ExportSection> sections,
+  }) async {
+    final pdf = pw.Document();
+    final navy = PdfColor.fromHex('#0B2545');
+    final gold = PdfColor.fromHex('#D97706');
+    final cream = PdfColor.fromHex('#FAF8F2');
+    final subBg = PdfColor.fromHex('#EFF6FF');
+    final borderClr = PdfColor.fromHex('#CBD5E1');
+    final redClr = PdfColor.fromHex('#B91C1C');
+    final greenClr = PdfColor.fromHex('#15803D');
+    final generatedAt = DateFormat('dd-MMM-yyyy hh:mm a').format(DateTime.now());
+
+    pdf.addPage(
+      pw.MultiPage(
+        pageFormat: PdfPageFormat.a4.landscape,
+        margin: const pw.EdgeInsets.all(20),
+        header: (ctx) => pw.Column(
+          crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+          children: [
+            pw.Container(
+              padding: const pw.EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: pw.BoxDecoration(color: navy, border: pw.Border(bottom: pw.BorderSide(color: gold, width: 2.2))),
+              child: pw.Row(
+                mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                children: [
+                  pw.Text(reportTitle, style: pw.TextStyle(color: PdfColors.white, fontSize: 13, fontWeight: pw.FontWeight.bold)),
+                  pw.Text('SAARI GENERAL STORE', style: pw.TextStyle(color: gold, fontSize: 10, fontWeight: pw.FontWeight.bold)),
+                ],
+              ),
+            ),
+            pw.Container(
+              padding: const pw.EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+              color: subBg,
+              child: pw.Text(reportSubtitle, style: pw.TextStyle(color: navy, fontSize: 9, fontWeight: pw.FontWeight.bold)),
+            ),
+            pw.SizedBox(height: 8),
+          ],
+        ),
+        footer: (ctx) => pw.Container(
+          padding: const pw.EdgeInsets.only(top: 6),
+          decoration: pw.BoxDecoration(border: pw.Border(top: pw.BorderSide(color: borderClr, width: 0.6))),
+          child: pw.Row(
+            mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+            children: [
+              pw.Text('SAARI GENERAL STORE - Material & Logistics Portal | Generated: $generatedAt', style: const pw.TextStyle(fontSize: 8, color: PdfColors.grey700)),
+              pw.Text('Page ${ctx.pageNumber} of ${ctx.pagesCount}', style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold, color: navy)),
+            ],
+          ),
+        ),
+        build: (ctx) {
+          final List<pw.Widget> widgets = [];
+          for (var sec in sections) {
+            if (sec.title.isNotEmpty) {
+              widgets.add(
+                pw.Container(
+                  width: double.infinity,
+                  padding: const pw.EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                  margin: const pw.EdgeInsets.only(top: 4, bottom: 2),
+                  color: PdfColor.fromHex('#1E3A5F'),
+                  child: pw.Text(sec.title, style: pw.TextStyle(color: PdfColors.white, fontSize: 9.5, fontWeight: pw.FontWeight.bold)),
+                ),
+              );
+            }
+
+            final Map<int, pw.TableColumnWidth> colWidths = {};
+            for (int c = 0; c < sec.headers.length; c++) {
+              final w = c < sec.colWidths.length ? sec.colWidths[c] : 14.0;
+              colWidths[c] = pw.FlexColumnWidth(w);
+            }
+
+            widgets.add(
+              pw.Table(
+                border: pw.TableBorder.all(color: borderClr, width: 0.6),
+                columnWidths: colWidths,
+                children: [
+                  pw.TableRow(
+                    decoration: pw.BoxDecoration(color: navy),
+                    children: List.generate(sec.headers.length, (c) {
+                      return pw.Container(
+                        padding: const pw.EdgeInsets.symmetric(horizontal: 5, vertical: 6),
+                        alignment: pw.Alignment.center,
+                        child: pw.Text(sec.headers[c], textAlign: pw.TextAlign.center, style: pw.TextStyle(color: PdfColors.white, fontSize: 9, fontWeight: pw.FontWeight.bold)),
+                      );
+                    }),
+                  ),
+                  ...List.generate(sec.rows.length, (rowIdx) {
+                    final rowVals = sec.rows[rowIdx];
+                    final rowBg = (rowIdx % 2 == 0) ? PdfColors.white : cream;
+                    return pw.TableRow(
+                      decoration: pw.BoxDecoration(color: rowBg),
+                      children: List.generate(sec.headers.length, (c) {
+                        final val = c < rowVals.length ? rowVals[c] : '';
+                        final isRed = _isRedStatus(val);
+                        final isGreen = _isGreenStatus(val);
+                        final isLeft = sec.leftAlignCols.contains(c);
+                        return pw.Container(
+                          padding: const pw.EdgeInsets.symmetric(horizontal: 5, vertical: 4.5),
+                          alignment: isLeft ? pw.Alignment.centerLeft : pw.Alignment.center,
+                          child: pw.Text(
+                            val,
+                            textAlign: isLeft ? pw.TextAlign.left : pw.TextAlign.center,
+                            style: pw.TextStyle(fontSize: 8.5, color: isRed ? redClr : (isGreen ? greenClr : PdfColors.black), fontWeight: (isRed || isGreen) ? pw.FontWeight.bold : pw.FontWeight.normal),
+                          ),
+                        );
+                      }),
+                    );
+                  }),
+                ],
+              ),
+            );
+            widgets.add(pw.SizedBox(height: 10));
+          }
+          return widgets;
+        },
+      ),
+    );
+
+    final bytes = await pdf.save();
+    final file = File('${dir.path}/$fileName');
+    await file.writeAsBytes(bytes, flush: true);
+    return file;
+  }
+
+  void _showExportSuccessDialog(String title, String path) {
+    if (!mounted) return;
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('Saved at:', style: TextStyle(fontSize: 11, color: Colors.black54)),
+            const SizedBox(height: 4),
+            SelectableText(path, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+          ],
+        ),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('OK'))],
+      ),
+    );
   }
 
   Future<Directory?> _promptFolderSelection() async {
@@ -624,26 +1122,10 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
           mainAxisSize: MainAxisSize.min,
           children: [
             if (dlDir != null)
-              ListTile(
-                leading: const Icon(Icons.download, color: Colors.blue),
-                title: const Text('Downloads Folder', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                subtitle: Text(dlDir.path, style: const TextStyle(fontSize: 10)),
-                onTap: () => Navigator.pop(ctx, dlDir!.path),
-              ),
-            ListTile(
-              leading: const Icon(Icons.folder, color: Colors.amber),
-              title: const Text('Documents Folder', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-              subtitle: Text(docsDir.path, style: const TextStyle(fontSize: 10)),
-              onTap: () => Navigator.pop(ctx, docsDir.path),
-            ),
+              ListTile(leading: const Icon(Icons.download, color: Colors.blue), title: const Text('Downloads Folder', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)), subtitle: Text(dlDir.path, style: const TextStyle(fontSize: 10)), onTap: () => Navigator.pop(ctx, dlDir!.path)),
+            ListTile(leading: const Icon(Icons.folder, color: Colors.amber), title: const Text('Documents Folder', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)), subtitle: Text(docsDir.path, style: const TextStyle(fontSize: 10)), onTap: () => Navigator.pop(ctx, docsDir.path)),
             const Divider(),
-            TextField(
-              controller: pathCtrl,
-              style: const TextStyle(fontSize: 11),
-              decoration: const InputDecoration(labelText: 'Custom Folder Path', hintText: 'Enter folder path'),
-              textInputAction: TextInputAction.done,
-              onSubmitted: (_) => Navigator.pop(ctx, pathCtrl.text.trim()),
-            ),
+            TextField(controller: pathCtrl, style: const TextStyle(fontSize: 11), decoration: const InputDecoration(labelText: 'Custom Folder Path', hintText: 'Enter folder path'), textInputAction: TextInputAction.done, onSubmitted: (_) => Navigator.pop(ctx, pathCtrl.text.trim())),
           ],
         ),
         actions: [
@@ -673,7 +1155,6 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
     if (_isSyncing) return;
 
     _isSyncing = true;
-    // Only show "Syncing..." badge on manual sync or when not yet online (no flickering every 15s!)
     if (!silent || (_cloudConnectionState != 'ONLINE' && _cloudConnectionState != 'RECONNECTED')) {
       if (mounted) {
         setState(() {
@@ -766,10 +1247,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
           if (hasEditedOrNew && _activeRole == 'STORE' && mounted) {
             SystemSound.play(SystemSoundType.alert);
             ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                backgroundColor: Color(0xFFF25F22),
-                content: Text('Alert: A JP Requisition has been submitted or updated!'),
-              ),
+              const SnackBar(backgroundColor: Color(0xFFF25F22), content: Text('Alert: A JP Requisition has been submitted or updated!')),
             );
           }
 
@@ -780,6 +1258,20 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
               transactions = localTx.values.toList();
               requisitions = localReq.values.toList();
               jpRequisitions = localJpReq.values.toList();
+
+              // Keep remembered JP name synced if Store Keeper renamed or deleted it
+              if (_activeRole == 'JP' && _rememberedJpUsername.trim().isNotEmpty) {
+                final match = jpList.where((j) => j.username.trim().toLowerCase() == _rememberedJpUsername.trim().toLowerCase());
+                if (match.isNotEmpty) {
+                  _loggedJpName = match.first.name;
+                  _rememberedJpName = match.first.name;
+                } else if (jpList.isNotEmpty) {
+                  _activeRole = 'NONE';
+                  _loggedJpName = '';
+                  _rememberedJpName = '';
+                  _rememberedJpUsername = '';
+                }
+              }
             });
           }
         }
@@ -843,10 +1335,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
           });
           if (!silent) {
             ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                backgroundColor: Colors.red.shade700,
-                content: const Text('Offline: Cannot reach Firebase. Check internet connection.'),
-              ),
+              SnackBar(backgroundColor: Colors.red.shade700, content: const Text('Offline: Cannot reach Firebase. Check internet connection.')),
             );
           }
         }
@@ -898,14 +1387,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
           children: [
             Container(width: 8, height: 8, decoration: BoxDecoration(color: dotColor, shape: BoxShape.circle)),
             const SizedBox(width: 6),
-            Text(
-              label,
-              style: TextStyle(
-                color: darkBg ? Colors.white : Colors.black87,
-                fontSize: 11,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
+            Text(label, style: TextStyle(color: darkBg ? Colors.white : Colors.black87, fontSize: 11, fontWeight: FontWeight.bold)),
           ],
         ),
       ),
@@ -923,11 +1405,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
             children: [
               Container(
                 padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  shape: BoxShape.circle,
-                  boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.2), blurRadius: 10)],
-                ),
+                decoration: BoxDecoration(color: Colors.white, shape: BoxShape.circle, boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.2), blurRadius: 10)]),
                 child: const Icon(Icons.storefront, size: 48, color: Color(0xFF0B2545)),
               ),
               const SizedBox(height: 16),
@@ -983,11 +1461,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
   Widget _buildRoleCard({required String title, required String subtitle, required IconData icon, required Color color, required VoidCallback onTap}) {
     return Container(
       width: 420,
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(10),
-        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.15), blurRadius: 6, offset: const Offset(0, 3))],
-      ),
+      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(10), boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.15), blurRadius: 6, offset: const Offset(0, 3))]),
       child: ListTile(
         onTap: onTap,
         contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -1027,19 +1501,13 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                   obscureText: true,
                   textInputAction: TextInputAction.done,
                   onSubmitted: (_) => submit(),
-                  decoration: InputDecoration(
-                    labelText: 'Password',
-                    hintText: 'Enter password and press Enter',
-                    errorText: err.isNotEmpty ? err : null,
-                  ),
+                  decoration: InputDecoration(labelText: 'Password', hintText: 'Enter password and press Enter', errorText: err.isNotEmpty ? err : null),
                 ),
                 const SizedBox(height: 4),
                 TextButton(
                   onPressed: () async {
                     final resetOk = await _openResetStorePasswordDialog();
-                    if (resetOk && ctx.mounted) {
-                      Navigator.pop(ctx, true);
-                    }
+                    if (resetOk && ctx.mounted) Navigator.pop(ctx, true);
                   },
                   child: const Text('Forgot Password?', style: TextStyle(fontSize: 12)),
                 ),
@@ -1079,9 +1547,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
             setState(() => _storePassword = np);
             _saveData();
             Navigator.pop(ctx, true);
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(backgroundColor: Colors.green, content: Text('Store Keeper Password reset successfully!')),
-            );
+            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(backgroundColor: Colors.green, content: Text('Store Keeper Password reset successfully!')));
           }
 
           return AlertDialog(
@@ -1089,10 +1555,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
             content: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Text(
-                  'Verify using your Management PIN or Master Recovery Key to set a new Store Keeper password.',
-                  style: TextStyle(fontSize: 11, color: Colors.black54),
-                ),
+                const Text('Verify using your Management PIN or Master Recovery Key to set a new Store Keeper password.', style: TextStyle(fontSize: 11, color: Colors.black54)),
                 const SizedBox(height: 10),
                 TextField(
                   controller: verifyCtrl,
@@ -1100,10 +1563,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                   obscureText: true,
                   textInputAction: TextInputAction.next,
                   onSubmitted: (_) => FocusScope.of(context).nextFocus(),
-                  decoration: const InputDecoration(
-                    labelText: 'Management PIN or Master Recovery Key',
-                    hintText: 'Enter Management PIN or Recovery Key',
-                  ),
+                  decoration: const InputDecoration(labelText: 'Management PIN or Master Recovery Key', hintText: 'Enter Management PIN or Recovery Key'),
                 ),
                 const SizedBox(height: 8),
                 TextField(
@@ -1111,11 +1571,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                   obscureText: true,
                   textInputAction: TextInputAction.done,
                   onSubmitted: (_) => submitReset(),
-                  decoration: InputDecoration(
-                    labelText: 'New Store Keeper Password',
-                    hintText: 'Enter new password',
-                    errorText: err.isNotEmpty ? err : null,
-                  ),
+                  decoration: InputDecoration(labelText: 'New Store Keeper Password', hintText: 'Enter new password', errorText: err.isNotEmpty ? err : null),
                 ),
               ],
             ),
@@ -1131,9 +1587,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
   }
 
   void _openJpLoginDialog() {
-    if (_firebaseUrl.trim().isNotEmpty && !_isSyncing) {
-      _syncWithCloud(silent: true);
-    }
+    if (_firebaseUrl.trim().isNotEmpty && !_isSyncing) _syncWithCloud(silent: true);
     final userCtrl = TextEditingController(), passCtrl = TextEditingController();
     String err = '';
     showDialog(
@@ -1152,8 +1606,11 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
               setState(() {
                 _activeRole = 'JP';
                 _loggedJpName = match.first.name;
+                _rememberedJpName = match.first.name;
+                _rememberedJpUsername = match.first.username;
                 _navIndex = 0;
               });
+              _saveData();
               Navigator.pop(ctx);
             } else {
               setDState(() => err = 'Invalid Username or Password!');
@@ -1165,25 +1622,11 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
             content: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                TextField(
-                  controller: userCtrl,
-                  autofocus: true,
-                  textInputAction: TextInputAction.next,
-                  onSubmitted: (_) => FocusScope.of(context).nextFocus(),
-                  decoration: const InputDecoration(labelText: 'Username', hintText: 'Enter JP username'),
-                ),
+                TextField(controller: userCtrl, autofocus: true, textInputAction: TextInputAction.next, onSubmitted: (_) => FocusScope.of(context).nextFocus(), decoration: const InputDecoration(labelText: 'Username', hintText: 'Enter JP username')),
                 const SizedBox(height: 8),
-                TextField(
-                  controller: passCtrl,
-                  obscureText: true,
-                  textInputAction: TextInputAction.done,
-                  onSubmitted: (_) => submit(),
-                  decoration: InputDecoration(
-                    labelText: 'Password',
-                    hintText: 'Enter password and press Enter',
-                    errorText: err.isNotEmpty ? err : null,
-                  ),
-                ),
+                TextField(controller: passCtrl, obscureText: true, textInputAction: TextInputAction.done, onSubmitted: (_) => submit(), decoration: InputDecoration(labelText: 'Password', hintText: 'Enter password and press Enter', errorText: err.isNotEmpty ? err : null)),
+                const SizedBox(height: 6),
+                const Text('Note: Login will stay remembered on this device until you tap Logout.', style: TextStyle(fontSize: 10, color: Colors.black54)),
               ],
             ),
             actions: [
@@ -1224,11 +1667,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
               keyboardType: TextInputType.number,
               textInputAction: TextInputAction.done,
               onSubmitted: (_) => submit(),
-              decoration: InputDecoration(
-                labelText: 'Management PIN',
-                hintText: 'Enter PIN and press Enter',
-                errorText: err.isNotEmpty ? err : null,
-              ),
+              decoration: InputDecoration(labelText: 'Management PIN', hintText: 'Enter PIN and press Enter', errorText: err.isNotEmpty ? err : null),
             ),
             actions: [
               TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
@@ -1263,30 +1702,11 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Row(
-                children: [
-                  const Text('Status: ', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
-                  _buildCloudStatusBadge(darkBg: false),
-                ],
-              ),
+              Row(children: [const Text('Status: ', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)), _buildCloudStatusBadge(darkBg: false)]),
               const SizedBox(height: 10),
-              TextField(
-                controller: urlCtrl,
-                autofocus: true,
-                textInputAction: TextInputAction.next,
-                onSubmitted: (_) => FocusScope.of(ctx).nextFocus(),
-                decoration: const InputDecoration(
-                  labelText: 'Firebase Database URL',
-                  hintText: 'https://saari-store-default-rtdb.firebaseio.com',
-                ),
-              ),
+              TextField(controller: urlCtrl, autofocus: true, textInputAction: TextInputAction.next, onSubmitted: (_) => FocusScope.of(ctx).nextFocus(), decoration: const InputDecoration(labelText: 'Firebase Database URL', hintText: 'https://saari-store-default-rtdb.firebaseio.com')),
               const SizedBox(height: 8),
-              TextField(
-                controller: keyCtrl,
-                textInputAction: TextInputAction.done,
-                onSubmitted: (_) => submit(),
-                decoration: const InputDecoration(labelText: 'Store Branch Key', hintText: 'saari_general_store'),
-              ),
+              TextField(controller: keyCtrl, textInputAction: TextInputAction.done, onSubmitted: (_) => submit(), decoration: const InputDecoration(labelText: 'Store Branch Key', hintText: 'saari_general_store')),
             ],
           ),
           actions: [
@@ -1297,9 +1717,9 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
       },
     );
   }
-
-// =====================================================================
-// CENTRAL STORE REQUISITIONS (WITH PREVIOUS SHORTAGE TRACKER) & CATALOG
+// ======== PART 1 END (PASTE PART 2 DIRECTLY BELOW THIS LINE) ========
+  // =====================================================================
+// CENTRAL STORE REQUISITIONS (OUTWARD TOOLS + RETURN REQUESTS + SHORTAGES)
 // =====================================================================
 
   Map<String, Map<String, dynamic>> _getPreviousPendingCentralItems() {
@@ -1310,15 +1730,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
         if (shortQty > 0) {
           pendingMap.putIfAbsent(
             line.itemId,
-            () => {
-              'itemId': line.itemId,
-              'itemName': line.itemName,
-              'uom': line.uom,
-              'reqQty': 0.0,
-              'receivedQty': 0.0,
-              'pendingQty': 0.0,
-              'lastReqNo': req.reqNo,
-            },
+            () => {'itemId': line.itemId, 'itemName': line.itemName, 'uom': line.uom, 'reqQty': 0.0, 'receivedQty': 0.0, 'pendingQty': 0.0, 'lastReqNo': req.reqNo},
           );
           pendingMap[line.itemId]!['reqQty'] = (pendingMap[line.itemId]!['reqQty'] as double) + line.reqQty;
           pendingMap[line.itemId]!['receivedQty'] = (pendingMap[line.itemId]!['receivedQty'] as double) + line.receivedQty;
@@ -1328,6 +1740,41 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
       }
     }
     return pendingMap;
+  }
+
+  List<Map<String, dynamic>> _getPendingSentOutItems({String? excludeReqId}) {
+    final List<Map<String, dynamic>> list = [];
+    for (var req in requisitions) {
+      if (excludeReqId != null && req.id == excludeReqId) continue;
+      for (var s in req.sentItems) {
+        if (!s.isReturned) list.add({'req': req, 'sent': s});
+      }
+    }
+    return list;
+  }
+
+  void _markSentOutItemReturned(MaterialRequisition sourceReq, SentOutItem sentItem) {
+    final today = DateFormat('yyyy-MM-dd').format(DateTime.now());
+    setState(() {
+      sentItem.isReturned = true;
+      sentItem.returnedDate = today;
+      sourceReq.updatedAt = DateTime.now().toIso8601String();
+      for (var r in requisitions) {
+        bool touched = false;
+        for (var rl in r.returnRequests) {
+          if (rl.sentItemId == sentItem.id && !rl.isReturnedBack) {
+            rl.isReturnedBack = true;
+            touched = true;
+          }
+        }
+        if (touched) r.updatedAt = DateTime.now().toIso8601String();
+      }
+    });
+    _saveData();
+    _syncWithCloud(silent: true);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('${sentItem.itemName} marked as Returned!')));
+    }
   }
 
   Widget _buildRequisitionsScreen() {
@@ -1359,13 +1806,16 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         Text('Req #: ${req.reqNo}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                        Chip(
-                          label: Text(req.status, style: TextStyle(color: stColor, fontSize: 10, fontWeight: FontWeight.bold)),
-                          backgroundColor: stColor.withOpacity(0.12),
-                        ),
+                        Chip(label: Text(req.status, style: TextStyle(color: stColor, fontSize: 10, fontWeight: FontWeight.bold)), backgroundColor: stColor.withOpacity(0.12)),
                       ],
                     ),
-                    subtitle: Text('Date: ${req.date} | Target: ${req.targetStore}\nItems: ${req.items.length} | Req: $totalReq | Rec: $totalRec', style: const TextStyle(fontSize: 11)),
+                    subtitle: Text(
+                      'Date: ${_fmtPrettyDate(req.date)} | Target: ${req.targetStore}\n'
+                      'Items: ${req.items.length} (Req: ${_fmtQty(totalReq)} / Rec: ${_fmtQty(totalRec)})'
+                      '${req.sentItems.isNotEmpty ? " | Sent Out: ${req.sentItems.length}" : ""}'
+                      '${req.returnRequests.isNotEmpty ? " | Return Req: ${req.returnRequests.length}" : ""}',
+                      style: const TextStyle(fontSize: 11),
+                    ),
                     children: [
                       const Divider(height: 1),
                       ...req.items.map((line) {
@@ -1379,25 +1829,95 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                                   Text(line.itemName, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
                                   Text(
-                                    'Previous Balance: ${line.prevStock} ${line.uom}${shortQty > 0 ? " | Short/Pending: $shortQty ${line.uom}" : ""}',
+                                    'Previous Balance: ${line.prevStock} ${line.uom}${shortQty > 0 ? " | Short/Pending: ${_fmtQty(shortQty)} ${line.uom}" : ""}',
                                     style: TextStyle(fontSize: 10, color: shortQty > 0 ? Colors.red.shade700 : Colors.blueGrey),
                                   ),
                                 ]),
                               ),
-                              Text('Req: ${line.reqQty} ${line.uom}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Color(0xFF0B2545))),
+                              Text('Req: ${_fmtQty(line.reqQty)} ${line.uom}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Color(0xFF0B2545))),
                               const SizedBox(width: 8),
-                              Text('Rec: ${line.receivedQty} ${line.uom}', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: line.receivedQty >= line.reqQty ? Colors.green : Colors.orange.shade800)),
+                              Text('Rec: ${_fmtQty(line.receivedQty)} ${line.uom}', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: line.receivedQty >= line.reqQty ? Colors.green : Colors.orange.shade800)),
                             ],
                           ),
                         );
                       }),
+                      if (req.sentItems.isNotEmpty) ...[
+                        const Divider(height: 1),
+                        Container(
+                          width: double.infinity,
+                          color: const Color(0xFFEFF6FF),
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text('Items / Machines Sent Out With This Request:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Color(0xFF0B2545))),
+                              const SizedBox(height: 4),
+                              ...req.sentItems.map((s) => Padding(
+                                    padding: const EdgeInsets.only(bottom: 4),
+                                    child: Row(
+                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment: CrossAxisAlignment.start,
+                                            children: [
+                                              Text('• ${s.itemName} (${_fmtQty(s.qty)} ${s.uom})${s.serialNo.isNotEmpty ? " [Sr: ${s.serialNo}]" : ""}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11)),
+                                              Text('Sent: ${_fmtPrettyDate(s.sentDate)} | Work/Purpose: ${s.purpose}${s.remarks.isNotEmpty ? " | Note: ${s.remarks}" : ""}', style: const TextStyle(fontSize: 10, color: Colors.black54)),
+                                            ],
+                                          ),
+                                        ),
+                                        s.isReturned
+                                            ? Chip(label: Text('Returned (${_fmtPrettyDate(s.returnedDate)})', style: const TextStyle(fontSize: 9, color: Colors.green, fontWeight: FontWeight.bold)), backgroundColor: Colors.green.withOpacity(0.12))
+                                            : OutlinedButton.icon(
+                                                icon: const Icon(Icons.assignment_return, size: 13, color: Colors.teal),
+                                                label: const Text('Mark Returned', style: TextStyle(fontSize: 10, color: Colors.teal)),
+                                                onPressed: () => _markSentOutItemReturned(req, s),
+                                              ),
+                                      ],
+                                    ),
+                                  )),
+                            ],
+                          ),
+                        ),
+                      ],
+                      if (req.returnRequests.isNotEmpty) ...[
+                        const Divider(height: 1),
+                        Container(
+                          width: double.infinity,
+                          color: const Color(0xFFFFF7ED),
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text('Return Requested (Previously Sent Items):', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Color(0xFFB45309))),
+                              const SizedBox(height: 4),
+                              ...req.returnRequests.map((rl) => Padding(
+                                    padding: const EdgeInsets.only(bottom: 3),
+                                    child: Row(
+                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        Expanded(
+                                          child: Text(
+                                            '• ${rl.itemName} (${_fmtQty(rl.qty)} ${rl.uom})${rl.serialNo.isNotEmpty ? " [Sr: ${rl.serialNo}]" : ""}\n'
+                                            '  Sent on ${_fmtPrettyDate(rl.sentDate)} for ${rl.purpose} (Ref: ${rl.sourceReqNo})',
+                                            style: const TextStyle(fontSize: 10),
+                                          ),
+                                        ),
+                                        Text(rl.isReturnedBack ? 'Returned' : 'Return Pending', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: rl.isReturnedBack ? Colors.green : Colors.deepOrange)),
+                                      ],
+                                    ),
+                                  )),
+                            ],
+                          ),
+                        ),
+                      ],
                       Padding(
                         padding: const EdgeInsets.all(8.0),
                         child: Wrap(
                           spacing: 6,
                           alignment: WrapAlignment.end,
                           children: [
-                            OutlinedButton.icon(icon: const Icon(Icons.table_chart, size: 14, color: Colors.green), label: const Text('Excel', style: TextStyle(fontSize: 11, color: Colors.green)), onPressed: () => _exportRequisitionDoc(req, isPdf: false)),
+                            OutlinedButton.icon(icon: const Icon(Icons.table_chart, size: 14, color: Colors.green), label: const Text('Excel (.xlsx)', style: TextStyle(fontSize: 11, color: Colors.green)), onPressed: () => _exportRequisitionDoc(req, isPdf: false)),
                             OutlinedButton.icon(icon: const Icon(Icons.picture_as_pdf, size: 14, color: Colors.red), label: const Text('PDF', style: TextStyle(fontSize: 11, color: Colors.red)), onPressed: () => _exportRequisitionDoc(req, isPdf: true)),
                             ElevatedButton.icon(style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0B2545)), icon: const Icon(Icons.check, size: 14, color: Colors.white), label: const Text('Receive Goods', style: TextStyle(fontSize: 11, color: Colors.white)), onPressed: () => _openRequisitionReceiveDialog(req)),
                             IconButton(icon: const Icon(Icons.edit, size: 16, color: Colors.blue), tooltip: 'Edit Requisition', onPressed: () => _openRequisitionDialog(existingReq: req, isDesktop: isDesktop)),
@@ -1410,6 +1930,145 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                 );
               },
             ),
+    );
+  }
+
+  Future<SentOutItem?> _openAddSentOutItemDialog(BuildContext parentCtx, String defaultDate) async {
+    final nameCtrl = TextEditingController();
+    final serialCtrl = TextEditingController();
+    final qtyCtrl = TextEditingController(text: '1');
+    final purposeCtrl = TextEditingController(text: 'Repair');
+    final remarksCtrl = TextEditingController();
+    String selectedUom = 'Pcs';
+    String selectedItemId = '';
+    String sentDate = defaultDate;
+    String err = '';
+    final purposes = ['Repair', 'Calibration', 'Servicing', 'Replacement', 'Return to Store'];
+
+    return showDialog<SentOutItem>(
+      context: parentCtx,
+      builder: (sCtx) => StatefulBuilder(
+        builder: (context, setSState) => AlertDialog(
+          title: const Text('Send Machine / Tool / Item Out', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(child: TextField(controller: nameCtrl, autofocus: true, decoration: InputDecoration(labelText: 'Machine / Tool / Item Name *', hintText: 'e.g. Welding Machine 400A', errorText: err.isNotEmpty ? err : null))),
+                    const SizedBox(width: 6),
+                    IconButton(
+                      tooltip: 'Pick from Catalog',
+                      icon: const Icon(Icons.list_alt, color: Color(0xFF0B2545)),
+                      onPressed: () async {
+                        String catSearch = '';
+                        final picked = await showDialog<CatalogItem>(
+                          context: sCtx,
+                          builder: (pCtx) => StatefulBuilder(
+                            builder: (_, setPState) {
+                              final list = _filterCatalog(catSearch);
+                              return AlertDialog(
+                                title: const Text('Select From Catalog', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
+                                content: SizedBox(
+                                  width: 340,
+                                  height: 320,
+                                  child: Column(
+                                    children: [
+                                      TextField(decoration: const InputDecoration(prefixIcon: Icon(Icons.search, size: 16), hintText: 'Search catalog...'), onChanged: (v) => setPState(() => catSearch = v)),
+                                      const SizedBox(height: 6),
+                                      Expanded(
+                                        child: ListView.builder(
+                                          itemCount: list.length,
+                                          itemBuilder: (_, idx) {
+                                            final c = list[idx];
+                                            return ListTile(dense: true, title: Text(c.name, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)), subtitle: Text('${c.category} | ${c.uom}', style: const TextStyle(fontSize: 10)), onTap: () => Navigator.pop(pCtx, c));
+                                          },
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                actions: [TextButton(onPressed: () => Navigator.pop(pCtx, null), child: const Text('Cancel'))],
+                              );
+                            },
+                          ),
+                        );
+                        if (picked != null) {
+                          setSState(() {
+                            nameCtrl.text = picked.name;
+                            selectedItemId = picked.id;
+                            selectedUom = picked.uom;
+                            err = '';
+                          });
+                        }
+                      },
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    SizedBox(width: 85, child: TextField(controller: qtyCtrl, keyboardType: const TextInputType.numberWithOptions(decimal: true), textAlign: TextAlign.center, decoration: const InputDecoration(labelText: 'Qty *'))),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: DropdownButtonFormField<String>(
+                        value: commonUoms.contains(selectedUom) ? selectedUom : commonUoms.first,
+                        decoration: const InputDecoration(labelText: 'UOM'),
+                        items: commonUoms.map((u) => DropdownMenuItem(value: u, child: Text(u, style: const TextStyle(fontSize: 12)))).toList(),
+                        onChanged: (v) => setSState(() => selectedUom = v!),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                TextField(controller: serialCtrl, decoration: const InputDecoration(labelText: 'Serial / Tag No (Optional)', hintText: 'e.g. SN-4021')),
+                const SizedBox(height: 8),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text('Sent Date: ${_fmtPrettyDate(sentDate)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                    TextButton.icon(
+                      icon: const Icon(Icons.calendar_today, size: 14),
+                      label: const Text('Change Date', style: TextStyle(fontSize: 11)),
+                      onPressed: () async {
+                        final d = await showDatePicker(context: sCtx, initialDate: DateTime.tryParse(sentDate) ?? DateTime.now(), firstDate: DateTime(2020), lastDate: DateTime(2035));
+                        if (d != null) setSState(() => sentDate = DateFormat('yyyy-MM-dd').format(d));
+                      },
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                const Text('Quick Purpose / Work:', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.black54)),
+                const SizedBox(height: 4),
+                Wrap(spacing: 5, runSpacing: 4, children: purposes.map((p) => ActionChip(label: Text(p, style: const TextStyle(fontSize: 10)), onPressed: () => setSState(() => purposeCtrl.text = p))).toList()),
+                const SizedBox(height: 6),
+                TextField(controller: purposeCtrl, decoration: const InputDecoration(labelText: 'Purpose / Kis Kaam Ke Liye Bheja *', hintText: 'e.g. Motor Repair / Calibration')),
+                const SizedBox(height: 8),
+                TextField(controller: remarksCtrl, decoration: const InputDecoration(labelText: 'Extra Remarks (Optional)', hintText: 'Any condition or driver note')),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(sCtx, null), child: const Text('Cancel')),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0B2545), foregroundColor: Colors.white),
+              onPressed: () {
+                final n = nameCtrl.text.trim();
+                final p = purposeCtrl.text.trim();
+                final q = double.tryParse(qtyCtrl.text.trim()) ?? 0;
+                if (n.isEmpty || p.isEmpty || q <= 0) {
+                  setSState(() => err = n.isEmpty ? 'Item/Machine name is required.' : 'Enter valid qty & purpose.');
+                  return;
+                }
+                Navigator.pop(sCtx, SentOutItem(id: const Uuid().v4(), itemId: selectedItemId, itemName: n, serialNo: serialCtrl.text.trim(), uom: selectedUom, qty: q, sentDate: sentDate, purpose: p, remarks: remarksCtrl.text.trim()));
+              },
+              child: const Text('Add to Request'),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -1433,6 +2092,9 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
       uomMap[catItem.id] = catItem.uom;
     }
 
+    final List<SentOutItem> currentSentItems = isEdit ? existingReq.sentItems.map((s) => SentOutItem.fromMap(s.toMap())).toList() : [];
+    final List<ReturnRequestLine> currentReturnRequests = isEdit ? existingReq.returnRequests.map((r) => ReturnRequestLine.fromMap(r.toMap())).toList() : [];
+
     if (isEdit) {
       for (var line in existingReq.items) {
         checkedMap[line.itemId] = true;
@@ -1444,6 +2106,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
 
     final pendingPrevMap = isEdit ? <String, Map<String, dynamic>>{} : _getPreviousPendingCentralItems();
     final pendingPrevList = pendingPrevMap.values.toList();
+    final pendingSentList = _getPendingSentOutItems(excludeReqId: isEdit ? existingReq.id : null);
 
     String qSearch = '';
     if (!mounted) return;
@@ -1455,59 +2118,137 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
           builder: (context, setDState) {
             final displayList = _filterCatalog(qSearch);
             final selectedCount = checkedMap.values.where((v) => v).length;
+            final totalActionCount = selectedCount + currentSentItems.length + currentReturnRequests.length;
             return Scaffold(
               appBar: AppBar(
                 backgroundColor: const Color(0xFF0B2545),
                 foregroundColor: Colors.white,
-                title: Text(
-                  isEdit ? 'Edit Central Requisition' : 'New Central Requisition',
-                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
-                ),
+                title: Text(isEdit ? 'Edit Central Requisition' : 'New Central Requisition', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
                 actions: [
-                  Center(
-                    child: Container(
-                      margin: const EdgeInsets.only(right: 12),
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFF25F22),
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                      child: Text(
-                        'Selected: $selectedCount Items',
-                        style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold),
-                      ),
-                    ),
-                  ),
+                  Center(child: Container(margin: const EdgeInsets.only(right: 12), padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5), decoration: BoxDecoration(color: const Color(0xFFF25F22), borderRadius: BorderRadius.circular(16)), child: Text('Req: $selectedCount | Out: ${currentSentItems.length} | Ret: ${currentReturnRequests.length}', style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold)))),
                 ],
               ),
               body: SafeArea(
                 child: Column(
                   children: [
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(10, 10, 10, 0),
+                      padding: const EdgeInsets.fromLTRB(10, 8, 10, 0),
                       child: Column(
                         children: [
                           TextField(controller: targetCtrl, decoration: const InputDecoration(labelText: 'Target Central Store *', hintText: 'Enter target warehouse name')),
                           const SizedBox(height: 6),
-                          if (!isEdit && pendingPrevList.isNotEmpty)
+                          if (pendingSentList.isNotEmpty)
                             Container(
                               margin: const EdgeInsets.only(bottom: 6),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFFFF7ED),
-                                border: Border.all(color: const Color(0xFFF25F22)),
-                                borderRadius: BorderRadius.circular(8),
-                              ),
+                              decoration: BoxDecoration(color: const Color(0xFFECFDF5), border: Border.all(color: Colors.teal), borderRadius: BorderRadius.circular(8)),
                               child: ExpansionTile(
                                 initiallyExpanded: true,
                                 tilePadding: const EdgeInsets.symmetric(horizontal: 10),
-                                title: Text(
-                                  'Previous Short / Pending Items (${pendingPrevList.length})',
-                                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFFB45309)),
+                                title: Text('Previously Sent Items - Pending Return (${pendingSentList.length})', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Colors.teal)),
+                                subtitle: const Text('Tap "+ Request Return" to ask for these sent machines/tools back', style: TextStyle(fontSize: 10, color: Colors.black54)),
+                                trailing: ElevatedButton.icon(
+                                  style: ElevatedButton.styleFrom(backgroundColor: Colors.teal, foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4)),
+                                  icon: const Icon(Icons.assignment_return, size: 14),
+                                  label: const Text('Request All', style: TextStyle(fontSize: 10)),
+                                  onPressed: () {
+                                    setDState(() {
+                                      for (var entry in pendingSentList) {
+                                        final srcReq = entry['req'] as MaterialRequisition;
+                                        final sent = entry['sent'] as SentOutItem;
+                                        if (!currentReturnRequests.any((r) => r.sentItemId == sent.id)) {
+                                          currentReturnRequests.add(ReturnRequestLine(sentItemId: sent.id, sourceReqId: srcReq.id, sourceReqNo: srcReq.reqNo, itemName: sent.itemName, serialNo: sent.serialNo, uom: sent.uom, qty: sent.qty, sentDate: sent.sentDate, purpose: sent.purpose, remarks: sent.remarks));
+                                        }
+                                      }
+                                    });
+                                  },
                                 ),
-                                subtitle: const Text(
-                                  'Items not received or received short in earlier requisitions',
-                                  style: TextStyle(fontSize: 10, color: Colors.black54),
+                                children: [
+                                  ConstrainedBox(
+                                    constraints: const BoxConstraints(maxHeight: 115),
+                                    child: ListView.builder(
+                                      shrinkWrap: true,
+                                      itemCount: pendingSentList.length,
+                                      itemBuilder: (_, idx) {
+                                        final srcReq = pendingSentList[idx]['req'] as MaterialRequisition;
+                                        final sent = pendingSentList[idx]['sent'] as SentOutItem;
+                                        final isAdded = currentReturnRequests.any((r) => r.sentItemId == sent.id);
+                                        return ListTile(
+                                          dense: true,
+                                          visualDensity: VisualDensity.compact,
+                                          title: Text('${sent.itemName} (${_fmtQty(sent.qty)} ${sent.uom})${sent.serialNo.isNotEmpty ? " [Sr: ${sent.serialNo}]" : ""}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                                          subtitle: Text('Sent: ${_fmtPrettyDate(sent.sentDate)} | For: ${sent.purpose} | Ref: ${srcReq.reqNo}', style: const TextStyle(fontSize: 10)),
+                                          trailing: OutlinedButton(
+                                            onPressed: () {
+                                              setDState(() {
+                                                if (isAdded) {
+                                                  currentReturnRequests.removeWhere((r) => r.sentItemId == sent.id);
+                                                } else {
+                                                  currentReturnRequests.add(ReturnRequestLine(sentItemId: sent.id, sourceReqId: srcReq.id, sourceReqNo: srcReq.reqNo, itemName: sent.itemName, serialNo: sent.serialNo, uom: sent.uom, qty: sent.qty, sentDate: sent.sentDate, purpose: sent.purpose, remarks: sent.remarks));
+                                                }
+                                              });
+                                            },
+                                            child: Text(isAdded ? 'Added (Remove)' : '+ Request Return', style: TextStyle(fontSize: 10, color: isAdded ? Colors.green : Colors.teal, fontWeight: FontWeight.bold)),
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          Container(
+                            margin: const EdgeInsets.only(bottom: 6),
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                            decoration: BoxDecoration(color: const Color(0xFFEFF6FF), border: Border.all(color: Colors.blueAccent), borderRadius: BorderRadius.circular(8)),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Expanded(child: Text('Sending Out (Machines / Tools): ${currentSentItems.length}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF0B2545)))),
+                                    ElevatedButton.icon(
+                                      style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0B2545), foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4)),
+                                      icon: const Icon(Icons.send, size: 13),
+                                      label: const Text('+ Send Tool / Machine', style: TextStyle(fontSize: 11)),
+                                      onPressed: () async {
+                                        final newSent = await _openAddSentOutItemDialog(ctx, reqDate);
+                                        if (newSent != null) setDState(() => currentSentItems.add(newSent));
+                                      },
+                                    ),
+                                  ],
                                 ),
+                                if (currentSentItems.isNotEmpty) ...[
+                                  const SizedBox(height: 4),
+                                  ConstrainedBox(
+                                    constraints: const BoxConstraints(maxHeight: 90),
+                                    child: ListView.builder(
+                                      shrinkWrap: true,
+                                      itemCount: currentSentItems.length,
+                                      itemBuilder: (_, idx) {
+                                        final s = currentSentItems[idx];
+                                        return Row(
+                                          children: [
+                                            Expanded(child: Text('• ${s.itemName} (${_fmtQty(s.qty)} ${s.uom})${s.serialNo.isNotEmpty ? " [Sr: ${s.serialNo}]" : ""} — ${_fmtPrettyDate(s.sentDate)} (${s.purpose})', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600), overflow: TextOverflow.ellipsis)),
+                                            IconButton(constraints: const BoxConstraints(minWidth: 28, minHeight: 28), padding: EdgeInsets.zero, icon: const Icon(Icons.close, size: 16, color: Colors.red), onPressed: () => setDState(() => currentSentItems.removeAt(idx))),
+                                          ],
+                                        );
+                                      },
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                          if (!isEdit && pendingPrevList.isNotEmpty)
+                            Container(
+                              margin: const EdgeInsets.only(bottom: 6),
+                              decoration: BoxDecoration(color: const Color(0xFFFFF7ED), border: Border.all(color: const Color(0xFFF25F22)), borderRadius: BorderRadius.circular(8)),
+                              child: ExpansionTile(
+                                initiallyExpanded: false,
+                                tilePadding: const EdgeInsets.symmetric(horizontal: 10),
+                                title: Text('Previous Short / Pending Items (${pendingPrevList.length})', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFFB45309))),
+                                subtitle: const Text('Items not received or received short in earlier requisitions', style: TextStyle(fontSize: 10, color: Colors.black54)),
                                 trailing: ElevatedButton.icon(
                                   style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFF25F22), foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4)),
                                   icon: const Icon(Icons.playlist_add, size: 14),
@@ -1537,7 +2278,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                                         return ListTile(
                                           dense: true,
                                           visualDensity: VisualDensity.compact,
-                                          title: Text('${p['itemName']} (Pending: $pend ${p['uom']})', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                                          title: Text('${p['itemName']} (Pending: ${_fmtQty(pend)} ${p['uom']})', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
                                           subtitle: Text('Req: ${p['reqQty']} | Rec: ${p['receivedQty']} | Ref: ${p['lastReqNo']}', style: const TextStyle(fontSize: 10)),
                                           trailing: OutlinedButton(
                                             onPressed: () {
@@ -1555,10 +2296,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                                 ],
                               ),
                             ),
-                          TextField(
-                            decoration: const InputDecoration(prefixIcon: Icon(Icons.search, size: 18), hintText: 'Search material by any part of name or category...'),
-                            onChanged: (v) => setDState(() => qSearch = v),
-                          ),
+                          TextField(decoration: const InputDecoration(prefixIcon: Icon(Icons.search, size: 18), hintText: 'Search material to request by name or category...'), onChanged: (v) => setDState(() => qSearch = v)),
                         ],
                       ),
                     ),
@@ -1581,11 +2319,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                                 return Container(
                                   margin: const EdgeInsets.symmetric(vertical: 2),
                                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                                  decoration: BoxDecoration(
-                                    color: isChecked ? const Color(0xFFFFF7ED) : Colors.white,
-                                    borderRadius: BorderRadius.circular(8),
-                                    border: Border.all(color: isChecked ? const Color(0xFFF25F22) : Colors.black12),
-                                  ),
+                                  decoration: BoxDecoration(color: isChecked ? const Color(0xFFFFF7ED) : Colors.white, borderRadius: BorderRadius.circular(8), border: Border.all(color: isChecked ? const Color(0xFFF25F22) : Colors.black12)),
                                   child: Column(
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
@@ -1600,11 +2334,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                                                 children: [
                                                   Text(item.name, style: TextStyle(fontWeight: isChecked ? FontWeight.bold : FontWeight.w500, fontSize: 13)),
                                                   Text('${item.category} | UOM: ${item.uom}', style: const TextStyle(fontSize: 10, color: Colors.black54)),
-                                                  if (prevPend != null)
-                                                    Text(
-                                                      'Previous Short/Pending: ${prevPend['pendingQty']} ${prevPend['uom']} (${prevPend['lastReqNo']})',
-                                                      style: const TextStyle(fontSize: 10, color: Colors.red, fontWeight: FontWeight.bold),
-                                                    ),
+                                                  if (prevPend != null) Text('Previous Short/Pending: ${prevPend['pendingQty']} ${prevPend['uom']} (${prevPend['lastReqNo']})', style: const TextStyle(fontSize: 10, color: Colors.red, fontWeight: FontWeight.bold)),
                                                 ],
                                               ),
                                             ),
@@ -1632,19 +2362,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                                                     }
                                                   },
                                                 ),
-                                                SizedBox(
-                                                  width: 78,
-                                                  child: TextField(
-                                                    controller: reqCtrl,
-                                                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                                                    textAlign: TextAlign.center,
-                                                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
-                                                    decoration: const InputDecoration(
-                                                      isDense: true,
-                                                      contentPadding: EdgeInsets.symmetric(horizontal: 6, vertical: 8),
-                                                    ),
-                                                  ),
-                                                ),
+                                                SizedBox(width: 78, child: TextField(controller: reqCtrl, keyboardType: const TextInputType.numberWithOptions(decimal: true), textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14), decoration: const InputDecoration(isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 6, vertical: 8)))),
                                                 IconButton(
                                                   constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
                                                   padding: EdgeInsets.zero,
@@ -1671,19 +2389,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                                           child: Row(
                                             children: [
                                               const Text('Previous Store Balance: ', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-                                              SizedBox(
-                                                width: 82,
-                                                child: TextField(
-                                                  controller: prevCtrl,
-                                                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                                                  textAlign: TextAlign.center,
-                                                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Colors.blue),
-                                                  decoration: const InputDecoration(
-                                                    isDense: true,
-                                                    contentPadding: EdgeInsets.symmetric(horizontal: 6, vertical: 7),
-                                                  ),
-                                                ),
-                                              ),
+                                              SizedBox(width: 82, child: TextField(controller: prevCtrl, keyboardType: const TextInputType.numberWithOptions(decimal: true), textAlign: TextAlign.center, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Colors.blue), decoration: const InputDecoration(isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 6, vertical: 7)))),
                                               const SizedBox(width: 6),
                                               Text(selectedUom, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
                                             ],
@@ -1698,11 +2404,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                     ),
                     Container(
                       padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        border: const Border(top: BorderSide(color: Colors.black12)),
-                        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.06), blurRadius: 4, offset: const Offset(0, -2))],
-                      ),
+                      decoration: BoxDecoration(color: Colors.white, border: const Border(top: BorderSide(color: Colors.black12)), boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.06), blurRadius: 4, offset: const Offset(0, -2))]),
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
@@ -1711,10 +2413,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              Text(
-                                'Total Selected: $selectedCount Item(s)',
-                                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF0B2545)),
-                              ),
+                              Expanded(child: Text('Req: $selectedCount | Out: ${currentSentItems.length} | Ret: ${currentReturnRequests.length}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Color(0xFF0B2545)))),
                               Row(
                                 children: [
                                   TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
@@ -1733,8 +2432,8 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                                           }
                                         }
                                       }
-                                      if (lines.isEmpty) {
-                                        ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(content: Text('Please select at least 1 item.')));
+                                      if (lines.isEmpty && currentSentItems.isEmpty && currentReturnRequests.isEmpty) {
+                                        ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(content: Text('Please select/add at least 1 item, sent machine, or return request.')));
                                         return;
                                       }
                                       setState(() {
@@ -1742,6 +2441,8 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                                           existingReq.targetStore = targetCtrl.text.trim();
                                           existingReq.remarks = remarksCtrl.text.trim();
                                           existingReq.items = lines;
+                                          existingReq.sentItems = currentSentItems;
+                                          existingReq.returnRequests = currentReturnRequests;
                                           existingReq.updatedAt = DateTime.now().toIso8601String();
                                         } else {
                                           requisitions.add(MaterialRequisition(
@@ -1751,6 +2452,8 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                                             targetStore: targetCtrl.text.trim(),
                                             remarks: remarksCtrl.text.trim(),
                                             items: lines,
+                                            sentItems: currentSentItems,
+                                            returnRequests: currentReturnRequests,
                                             updatedAt: DateTime.now().toIso8601String(),
                                           ));
                                         }
@@ -1759,7 +2462,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                                       _syncWithCloud(silent: true);
                                       Navigator.pop(ctx);
                                     },
-                                    child: Text(isEdit ? 'Update ($selectedCount)' : 'Submit ($selectedCount)'),
+                                    child: Text(isEdit ? 'Update ($totalActionCount)' : 'Submit ($totalActionCount)'),
                                   ),
                                 ],
                               ),
@@ -1780,6 +2483,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
 
   void _openRequisitionReceiveDialog(MaterialRequisition req) {
     final Map<String, TextEditingController> recCtrls = {for (var l in req.items) l.itemId: TextEditingController(text: l.receivedQty > 0 ? l.receivedQty.toString() : l.reqQty.toString())};
+    final Map<String, bool> retBackMap = {for (var r in req.returnRequests) r.sentItemId: r.isReturnedBack};
     Navigator.push(
       context,
       MaterialPageRoute(
@@ -1791,91 +2495,83 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
               foregroundColor: Colors.white,
               title: Text('Receive Goods - ${req.reqNo}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
               actions: [
-                Center(
-                  child: Container(
-                    margin: const EdgeInsets.only(right: 12),
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                    decoration: BoxDecoration(color: const Color(0xFFF25F22), borderRadius: BorderRadius.circular(16)),
-                    child: Text('Items: ${req.items.length}', style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold)),
-                  ),
-                ),
+                Center(child: Container(margin: const EdgeInsets.only(right: 12), padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5), decoration: BoxDecoration(color: const Color(0xFFF25F22), borderRadius: BorderRadius.circular(16)), child: Text('Items: ${req.items.length}', style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold)))),
               ],
             ),
             body: SafeArea(
               child: Column(
                 children: [
                   Expanded(
-                    child: ListView.builder(
+                    child: ListView(
                       padding: const EdgeInsets.all(10),
-                      itemCount: req.items.length,
-                      itemBuilder: (ctx, idx) {
-                        final line = req.items[idx];
-                        final ctrl = recCtrls[line.itemId]!;
-                        return Container(
-                          margin: const EdgeInsets.only(bottom: 8),
-                          padding: const EdgeInsets.all(10),
-                          decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(8), border: Border.all(color: Colors.black12)),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(line.itemName, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
-                              Text('Requested: ${line.reqQty} ${line.uom}', style: const TextStyle(fontSize: 11, color: Colors.black54)),
-                              const SizedBox(height: 6),
-                              Row(
-                                children: [
-                                  const Text('Received Qty: ', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
-                                  IconButton(
-                                    constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-                                    padding: EdgeInsets.zero,
-                                    icon: const Icon(Icons.remove_circle, size: 22, color: Colors.red),
-                                    onPressed: () {
-                                      double cur = double.tryParse(ctrl.text) ?? 0;
-                                      if (cur > 0) {
-                                        ctrl.text = (cur - 1).toStringAsFixed(0);
-                                        setDState(() {});
-                                      }
-                                    },
-                                  ),
-                                  SizedBox(
-                                    width: 78,
-                                    child: TextField(
-                                      controller: ctrl,
-                                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                                      textAlign: TextAlign.center,
-                                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
-                                      decoration: const InputDecoration(
-                                        isDense: true,
-                                        contentPadding: EdgeInsets.symmetric(horizontal: 6, vertical: 8),
-                                      ),
+                      children: [
+                        if (req.items.isEmpty && req.returnRequests.isEmpty)
+                          const Padding(padding: EdgeInsets.all(16), child: Text('No items requested to receive here. Use "Mark Returned" on sent items when they come back.')),
+                        ...req.items.map((line) {
+                          final ctrl = recCtrls[line.itemId]!;
+                          return Container(
+                            margin: const EdgeInsets.only(bottom: 8),
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(8), border: Border.all(color: Colors.black12)),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(line.itemName, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+                                Text('Requested: ${line.reqQty} ${line.uom}', style: const TextStyle(fontSize: 11, color: Colors.black54)),
+                                const SizedBox(height: 6),
+                                Row(
+                                  children: [
+                                    const Text('Received Qty: ', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                                    IconButton(
+                                      constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                                      padding: EdgeInsets.zero,
+                                      icon: const Icon(Icons.remove_circle, size: 22, color: Colors.red),
+                                      onPressed: () {
+                                        double cur = double.tryParse(ctrl.text) ?? 0;
+                                        if (cur > 0) {
+                                          ctrl.text = (cur - 1).toStringAsFixed(0);
+                                          setDState(() {});
+                                        }
+                                      },
                                     ),
-                                  ),
-                                  IconButton(
-                                    constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-                                    padding: EdgeInsets.zero,
-                                    icon: const Icon(Icons.add_circle, size: 22, color: Colors.green),
-                                    onPressed: () {
-                                      double cur = double.tryParse(ctrl.text) ?? 0;
-                                      ctrl.text = (cur + 1).toStringAsFixed(0);
-                                      setDState(() {});
-                                    },
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Text(line.uom, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
-                                ],
-                              ),
-                            ],
-                          ),
-                        );
-                      },
+                                    SizedBox(width: 78, child: TextField(controller: ctrl, keyboardType: const TextInputType.numberWithOptions(decimal: true), textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14), decoration: const InputDecoration(isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 6, vertical: 8)))),
+                                    IconButton(
+                                      constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                                      padding: EdgeInsets.zero,
+                                      icon: const Icon(Icons.add_circle, size: 22, color: Colors.green),
+                                      onPressed: () {
+                                        double cur = double.tryParse(ctrl.text) ?? 0;
+                                        ctrl.text = (cur + 1).toStringAsFixed(0);
+                                        setDState(() {});
+                                      },
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Text(line.uom, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          );
+                        }),
+                        if (req.returnRequests.isNotEmpty) ...[
+                          const Padding(padding: EdgeInsets.symmetric(vertical: 6), child: Text('Previously Sent Items Requested Back:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Colors.teal))),
+                          ...req.returnRequests.map((rl) => Container(
+                                margin: const EdgeInsets.only(bottom: 6),
+                                decoration: BoxDecoration(color: const Color(0xFFECFDF5), borderRadius: BorderRadius.circular(8), border: Border.all(color: Colors.teal)),
+                                child: CheckboxListTile(
+                                  value: retBackMap[rl.sentItemId] ?? false,
+                                  onChanged: (v) => setDState(() => retBackMap[rl.sentItemId] = v ?? false),
+                                  title: Text('${rl.itemName} (${_fmtQty(rl.qty)} ${rl.uom})${rl.serialNo.isNotEmpty ? " [Sr: ${rl.serialNo}]" : ""}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                                  subtitle: Text('Sent on ${_fmtPrettyDate(rl.sentDate)} for ${rl.purpose} (${rl.sourceReqNo})', style: const TextStyle(fontSize: 11)),
+                                ),
+                              )),
+                        ],
+                      ],
                     ),
                   ),
                   Container(
                     padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      border: const Border(top: BorderSide(color: Colors.black12)),
-                      boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.06), blurRadius: 4, offset: const Offset(0, -2))],
-                    ),
+                    decoration: BoxDecoration(color: Colors.white, border: const Border(top: BorderSide(color: Colors.black12)), boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.06), blurRadius: 4, offset: const Offset(0, -2))]),
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.end,
                       children: [
@@ -1884,30 +2580,38 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                         ElevatedButton(
                           style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0B2545), foregroundColor: Colors.white),
                           onPressed: () {
-                            bool allFull = true, anyRec = false;
+                            bool allFull = req.items.isNotEmpty || req.returnRequests.isNotEmpty;
+                            bool anyRec = false;
+                            final today = DateFormat('yyyy-MM-dd').format(DateTime.now());
                             setState(() {
                               for (var line in req.items) {
                                 double rec = double.tryParse(recCtrls[line.itemId]?.text ?? '0') ?? 0.0;
                                 double delta = rec - line.receivedQty;
                                 if (delta > 0) {
-                                  transactions.add(StoreTx(
-                                    id: const Uuid().v4(),
-                                    type: 'RECEIVE',
-                                    itemId: line.itemId,
-                                    itemName: line.itemName,
-                                    category: '',
-                                    uom: line.uom,
-                                    qty: delta,
-                                    date: DateFormat('yyyy-MM-dd').format(DateTime.now()),
-                                    sourceOrPerson: req.targetStore,
-                                    remarks: 'Received ${req.reqNo}',
-                                    requisitionId: req.id,
-                                    updatedAt: DateTime.now().toIso8601String(),
-                                  ));
+                                  transactions.add(StoreTx(id: const Uuid().v4(), type: 'RECEIVE', itemId: line.itemId, itemName: line.itemName, category: '', uom: line.uom, qty: delta, date: today, sourceOrPerson: req.targetStore, remarks: 'Received ${req.reqNo}', requisitionId: req.id, updatedAt: DateTime.now().toIso8601String()));
                                 }
                                 line.receivedQty = rec;
                                 if (rec < line.reqQty) allFull = false;
                                 if (rec > 0) anyRec = true;
+                              }
+                              for (var rl in req.returnRequests) {
+                                if (retBackMap[rl.sentItemId] == true) {
+                                  anyRec = true;
+                                  if (!rl.isReturnedBack) {
+                                    rl.isReturnedBack = true;
+                                    for (var srcReq in requisitions) {
+                                      for (var s in srcReq.sentItems) {
+                                        if (s.id == rl.sentItemId) {
+                                          s.isReturned = true;
+                                          s.returnedDate = today;
+                                          srcReq.updatedAt = DateTime.now().toIso8601String();
+                                        }
+                                      }
+                                    }
+                                  }
+                                } else {
+                                  allFull = false;
+                                }
                               }
                               req.status = allFull ? 'Received' : (anyRec ? 'Partial' : 'Sent');
                               req.updatedAt = DateTime.now().toIso8601String();
@@ -1935,81 +2639,86 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
     setState(() {
       requisitions.removeWhere((r) => r.id == req.id);
       deletedReqIds.add(req.id);
-      recycleBin.insert(
-        0,
-        TrashItem(
-          id: req.id,
-          type: 'REQUISITION',
-          title: 'Central Requisition: ${req.reqNo}',
-          subtitle: 'Target: ${req.targetStore} | Date: ${req.date}',
-          deletedAt: DateTime.now().toIso8601String(),
-          rawData: req.toMap(),
-        ),
-      );
+      recycleBin.insert(0, TrashItem(id: req.id, type: 'REQUISITION', title: 'Central Requisition: ${req.reqNo}', subtitle: 'Target: ${req.targetStore} | Date: ${req.date}', deletedAt: DateTime.now().toIso8601String(), rawData: req.toMap()));
     });
     _saveData();
     _syncWithCloud(silent: true);
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Requisition moved to Recycle Bin.')));
-    }
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Requisition moved to Recycle Bin.')));
   }
 
   Future<void> _exportRequisitionDoc(MaterialRequisition req, {required bool isPdf}) async {
     final dir = await _promptFolderSelection();
     if (dir == null) return;
     final nowStr = DateFormat('yyyyMMdd_HHmm').format(DateTime.now());
+    final reqDatePretty = _fmtPrettyDate(req.date);
+
+    final List<_ExportSection> sections = [];
+    if (req.items.isNotEmpty) {
+      final List<List<String>> rows = [];
+      for (int i = 0; i < req.items.length; i++) {
+        final l = req.items[i];
+        final recDate = l.receivedQty > 0 ? _findReceivingDateForLine(req, l) : '';
+        final statusStr = _calcCentralLineStatus(req, l);
+        rows.add(['${i + 1}', reqDatePretty, l.itemName.toUpperCase(), '${_fmtQty(l.reqQty)} ${l.uom}', l.receivedQty > 0 ? '${_fmtQty(l.receivedQty)} ${l.uom}' : '', recDate, statusStr]);
+      }
+      sections.add(_ExportSection(
+        title: req.sentItems.isEmpty && req.returnRequests.isEmpty ? '' : 'MATERIAL REQUISITION ITEMS',
+        headers: const ['Sr. No.', 'Requesting Date', 'Item Name', 'Required Qty', 'Receiving Qty', 'Receiving Date', 'Status'],
+        rows: rows,
+        colWidths: const [9, 16, 42, 16, 16, 16, 18],
+        leftAlignCols: const {2},
+      ));
+    }
+
+    if (req.sentItems.isNotEmpty) {
+      final List<List<String>> sentRows = [];
+      for (int i = 0; i < req.sentItems.length; i++) {
+        final s = req.sentItems[i];
+        sentRows.add(['${i + 1}', _fmtPrettyDate(s.sentDate), '${s.itemName.toUpperCase()}${s.serialNo.isNotEmpty ? " (SR: ${s.serialNo})" : ""}', '${_fmtQty(s.qty)} ${s.uom}', s.purpose, s.remarks, s.isReturned ? 'Returned (${_fmtPrettyDate(s.returnedDate)})' : 'Pending Return']);
+      }
+      sections.add(_ExportSection(
+        title: 'ITEMS / MACHINES SENT OUT WITH THIS REQUEST',
+        headers: const ['Sr. No.', 'Sent Date', 'Item / Machine Name', 'Sent Qty', 'Purpose / Work', 'Remarks', 'Status'],
+        rows: sentRows,
+        colWidths: const [9, 16, 42, 14, 22, 18, 18],
+        leftAlignCols: const {2, 4, 5},
+      ));
+    }
+
+    if (req.returnRequests.isNotEmpty) {
+      final List<List<String>> retRows = [];
+      for (int i = 0; i < req.returnRequests.length; i++) {
+        final rl = req.returnRequests[i];
+        retRows.add(['${i + 1}', _fmtPrettyDate(rl.sentDate), '${rl.itemName.toUpperCase()}${rl.serialNo.isNotEmpty ? " (SR: ${rl.serialNo})" : ""}', '${_fmtQty(rl.qty)} ${rl.uom}', rl.purpose, rl.sourceReqNo, rl.isReturnedBack ? 'Returned' : 'Please Return']);
+      }
+      sections.add(_ExportSection(
+        title: 'RETURN REQUESTED (PREVIOUSLY SENT ITEMS)',
+        headers: const ['Sr. No.', 'Sent Date', 'Item / Machine Name', 'Qty', 'Purpose / Work', 'Ref Req #', 'Status'],
+        rows: retRows,
+        colWidths: const [9, 16, 42, 14, 22, 18, 18],
+        leftAlignCols: const {2, 4},
+      ));
+    }
+
+    final title = 'SAARI GENERAL STORE - MATERIAL REQUISITION (${req.reqNo})';
+    final sub = 'Req No: ${req.reqNo}   |   Request Date: $reqDatePretty   |   Target Store: ${req.targetStore}   |   Status: ${req.status}';
+
     if (!isPdf) {
-      final StringBuffer csv = StringBuffer()
-        ..writeln('\uFEFFSAARI GENERAL STORE - CENTRAL REQUISITION ${req.reqNo}')
-        ..writeln('Date: ${req.date} | Target: ${req.targetStore}')
-        ..writeln('Item,Unit,Previous Balance,Requested,Received');
-      for (var l in req.items) {
-        csv.writeln('"${l.itemName}","${l.uom}",${l.prevStock},${l.reqQty},${l.receivedQty}');
-      }
-      final file = File('${dir.path}/Req_${req.reqNo}_$nowStr.csv');
-      await file.writeAsString(csv.toString());
-      if (mounted) {
-        showDialog(
-          context: context,
-          builder: (ctx) => AlertDialog(title: const Text('Excel Exported Successfully'), content: SelectableText(file.path), actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('OK'))]),
-        );
-      }
+      final file = await _generateProfessionalExcel(dir: dir, fileName: 'Req_${req.reqNo}_$nowStr.xlsx', sheetName: 'Requisition', reportTitle: title, reportSubtitle: sub, sections: sections);
+      _showExportSuccessDialog('Excel (.xlsx) Exported Successfully', file.path);
     } else {
-      final StringBuffer html = StringBuffer()
-        ..writeln('<html><head><meta charset="utf-8"></head><body style="font-family:sans-serif;padding:20px;"><h2>SAARI GENERAL STORE - CENTRAL REQUISITION</h2><p><b>Req No:</b> ${req.reqNo} | <b>Date:</b> ${req.date} | <b>Target:</b> ${req.targetStore}</p><table border="1" cellpadding="6" style="border-collapse:collapse;width:100%;"><tr><th>Item</th><th>Unit</th><th>Previous Balance</th><th>Requested</th><th>Received</th></tr>');
-      for (var l in req.items) {
-        html.writeln('<tr><td>${l.itemName}</td><td>${l.uom}</td><td>${l.prevStock}</td><td>${l.reqQty}</td><td>${l.receivedQty}</td></tr>');
-      }
-      html.writeln('</table><br><button onclick="window.print()">Print / Save PDF</button></body></html>');
-      final file = File('${dir.path}/Req_${req.reqNo}_$nowStr.html');
-      await file.writeAsString(html.toString());
-      if (mounted) {
-        showDialog(
-          context: context,
-          builder: (ctx) => AlertDialog(title: const Text('PDF Exported Successfully'), content: SelectableText(file.path), actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('OK'))]),
-        );
-      }
+      final file = await _generateProfessionalPdf(dir: dir, fileName: 'Req_${req.reqNo}_$nowStr.pdf', reportTitle: title, reportSubtitle: sub, sections: sections);
+      _showExportSuccessDialog('PDF (.pdf) Exported Successfully', file.path);
     }
   }
 
   Widget _buildCatalogScreen() {
     final filteredCatalog = _filterCatalog(_catalogSearch);
     return Scaffold(
-      floatingActionButton: FloatingActionButton.extended(
-        backgroundColor: const Color(0xFF0B2545),
-        icon: const Icon(Icons.add, color: Colors.white),
-        label: const Text('Add Catalog Item', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-        onPressed: () => _openCatalogItemDialog(),
-      ),
+      floatingActionButton: FloatingActionButton.extended(backgroundColor: const Color(0xFF0B2545), icon: const Icon(Icons.add, color: Colors.white), label: const Text('Add Catalog Item', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)), onPressed: () => _openCatalogItemDialog()),
       body: Column(
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(10, 10, 10, 4),
-            child: TextField(
-              decoration: const InputDecoration(prefixIcon: Icon(Icons.search, size: 18), hintText: 'Search catalog items by name or category...'),
-              onChanged: (v) => setState(() => _catalogSearch = v),
-            ),
-          ),
+          Padding(padding: const EdgeInsets.fromLTRB(10, 10, 10, 4), child: TextField(decoration: const InputDecoration(prefixIcon: Icon(Icons.search, size: 18), hintText: 'Search catalog items by name or category...'), onChanged: (v) => setState(() => _catalogSearch = v))),
           Expanded(
             child: filteredCatalog.isEmpty
                 ? const Center(child: Text('No catalog items found.'))
@@ -2025,14 +2734,8 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                         child: ListTile(
                           onTap: () => _toggleTouch(item.id),
                           title: Text(item.name, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                          subtitle: Text('${item.category} | In-Stock: $stock ${item.uom}'),
-                          trailing: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              IconButton(icon: const Icon(Icons.edit, size: 18, color: Colors.blue), onPressed: () => _openCatalogItemDialog(existingItem: item)),
-                              IconButton(icon: const Icon(Icons.delete, size: 18, color: Colors.red), onPressed: () => _deleteCatalogItem(item)),
-                            ],
-                          ),
+                          subtitle: Text('${item.category} | In-Stock: ${_fmtQty(stock)} ${item.uom}'),
+                          trailing: Row(mainAxisSize: MainAxisSize.min, children: [IconButton(icon: const Icon(Icons.edit, size: 18, color: Colors.blue), onPressed: () => _openCatalogItemDialog(existingItem: item)), IconButton(icon: const Icon(Icons.delete, size: 18, color: Colors.red), onPressed: () => _deleteCatalogItem(item))]),
                         ),
                       );
                     },
@@ -2060,26 +2763,11 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              TextField(
-                controller: nameCtrl,
-                autofocus: true,
-                textInputAction: TextInputAction.done,
-                decoration: const InputDecoration(labelText: 'Item Name *', hintText: 'Enter item name'),
-              ),
+              TextField(controller: nameCtrl, autofocus: true, textInputAction: TextInputAction.done, decoration: const InputDecoration(labelText: 'Item Name *', hintText: 'Enter item name')),
               const SizedBox(height: 6),
-              DropdownButtonFormField<String>(
-                value: commonCategories.contains(cat) ? cat : commonCategories.first,
-                decoration: const InputDecoration(labelText: 'Category'),
-                items: commonCategories.map((c) => DropdownMenuItem(value: c, child: Text(c))).toList(),
-                onChanged: (v) => setDState(() => cat = v!),
-              ),
+              DropdownButtonFormField<String>(value: commonCategories.contains(cat) ? cat : commonCategories.first, decoration: const InputDecoration(labelText: 'Category'), items: commonCategories.map((c) => DropdownMenuItem(value: c, child: Text(c))).toList(), onChanged: (v) => setDState(() => cat = v!)),
               const SizedBox(height: 6),
-              DropdownButtonFormField<String>(
-                value: commonUoms.contains(uom) ? uom : commonUoms.first,
-                decoration: const InputDecoration(labelText: 'Unit of Measure (UOM)'),
-                items: commonUoms.map((u) => DropdownMenuItem(value: u, child: Text(u))).toList(),
-                onChanged: (v) => setDState(() => uom = v!),
-              ),
+              DropdownButtonFormField<String>(value: commonUoms.contains(uom) ? uom : commonUoms.first, decoration: const InputDecoration(labelText: 'Unit of Measure (UOM)'), items: commonUoms.map((u) => DropdownMenuItem(value: u, child: Text(u))).toList(), onChanged: (v) => setDState(() => uom = v!)),
               CheckboxListTile(title: const Text('Returnable by Default', style: TextStyle(fontSize: 12)), value: ret, onChanged: (v) => setDState(() => ret = v ?? false)),
             ],
           ),
@@ -2121,9 +2809,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
     });
     _saveData();
     _syncWithCloud(silent: true);
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Item moved to Recycle Bin.')));
-    }
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Item moved to Recycle Bin.')));
   }
 
   void _openStockAdjustDialog(CatalogItem item) async {
@@ -2141,21 +2827,11 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text('Current Physical Balance: $curStock ${item.uom}', style: const TextStyle(fontWeight: FontWeight.bold)),
+              Text('Current Physical Balance: ${_fmtQty(curStock)} ${item.uom}', style: const TextStyle(fontWeight: FontWeight.bold)),
               const SizedBox(height: 8),
-              Row(children: [
-                ChoiceChip(label: const Text('+ Add'), selected: isAdd, onSelected: (_) => setDState(() => isAdd = true)),
-                const SizedBox(width: 8),
-                ChoiceChip(label: const Text('- Deduct'), selected: !isAdd, onSelected: (_) => setDState(() => isAdd = false)),
-              ]),
+              Row(children: [ChoiceChip(label: const Text('+ Add'), selected: isAdd, onSelected: (_) => setDState(() => isAdd = true)), const SizedBox(width: 8), ChoiceChip(label: const Text('- Deduct'), selected: !isAdd, onSelected: (_) => setDState(() => isAdd = false))]),
               const SizedBox(height: 8),
-              TextField(
-                controller: qtyCtrl,
-                autofocus: true,
-                keyboardType: TextInputType.number,
-                textAlign: TextAlign.center,
-                decoration: InputDecoration(labelText: 'Quantity (${item.uom})', hintText: 'Enter quantity'),
-              ),
+              TextField(controller: qtyCtrl, autofocus: true, keyboardType: TextInputType.number, textAlign: TextAlign.center, decoration: InputDecoration(labelText: 'Quantity (${item.uom})', hintText: 'Enter quantity')),
             ],
           ),
           actions: [
@@ -2165,18 +2841,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                 double q = double.tryParse(qtyCtrl.text) ?? 0;
                 if (q <= 0) return;
                 setState(() {
-                  transactions.add(StoreTx(
-                    id: const Uuid().v4(),
-                    type: 'ADJUST',
-                    itemId: item.id,
-                    itemName: item.name,
-                    category: item.category,
-                    uom: item.uom,
-                    qty: isAdd ? q : -q,
-                    date: DateFormat('yyyy-MM-dd').format(DateTime.now()),
-                    remarks: 'Manual Stock Adjust',
-                    updatedAt: DateTime.now().toIso8601String(),
-                  ));
+                  transactions.add(StoreTx(id: const Uuid().v4(), type: 'ADJUST', itemId: item.id, itemName: item.name, category: item.category, uom: item.uom, qty: isAdd ? q : -q, date: DateFormat('yyyy-MM-dd').format(DateTime.now()), remarks: 'Manual Stock Adjust', updatedAt: DateTime.now().toIso8601String()));
                 });
                 _saveData();
                 _syncWithCloud(silent: true);
@@ -2200,21 +2865,11 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               const Text('Physical Stock Balance', style: TextStyle(fontWeight: FontWeight.bold)),
-              Row(children: [
-                ElevatedButton.icon(icon: const Icon(Icons.table_chart, size: 14), label: const Text('Excel'), onPressed: () => _exportStockDoc(isPdf: false)),
-                const SizedBox(width: 6),
-                ElevatedButton.icon(icon: const Icon(Icons.picture_as_pdf, size: 14), label: const Text('PDF'), onPressed: () => _exportStockDoc(isPdf: true)),
-              ]),
+              Row(children: [ElevatedButton.icon(icon: const Icon(Icons.table_chart, size: 14), label: const Text('Excel'), onPressed: () => _exportStockDoc(isPdf: false)), const SizedBox(width: 6), ElevatedButton.icon(icon: const Icon(Icons.picture_as_pdf, size: 14), label: const Text('PDF'), onPressed: () => _exportStockDoc(isPdf: true))]),
             ],
           ),
         ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8.0),
-          child: TextField(
-            decoration: const InputDecoration(prefixIcon: Icon(Icons.search, size: 18), hintText: 'Search stock items...'),
-            onChanged: (v) => setState(() => _stockSearch = v),
-          ),
-        ),
+        Padding(padding: const EdgeInsets.symmetric(horizontal: 8.0), child: TextField(decoration: const InputDecoration(prefixIcon: Icon(Icons.search, size: 18), hintText: 'Search stock items...'), onChanged: (v) => setState(() => _stockSearch = v))),
         const SizedBox(height: 6),
         Expanded(
           child: ListView.builder(
@@ -2229,13 +2884,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                   onTap: () => _toggleTouch(item.id),
                   title: Text(item.name, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
                   subtitle: Text(item.category),
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text('$stock ${item.uom}', style: TextStyle(fontWeight: FontWeight.bold, color: stock > 0 ? Colors.green : Colors.red)),
-                      IconButton(icon: const Icon(Icons.tune, size: 18), tooltip: 'Adjust Stock', onPressed: () => _openStockAdjustDialog(item)),
-                    ],
-                  ),
+                  trailing: Row(mainAxisSize: MainAxisSize.min, children: [Text('${_fmtQty(stock)} ${item.uom}', style: TextStyle(fontWeight: FontWeight.bold, color: stock > 0 ? Colors.green : Colors.red)), IconButton(icon: const Icon(Icons.tune, size: 18), tooltip: 'Adjust Stock', onPressed: () => _openStockAdjustDialog(item))]),
                 ),
               );
             },
@@ -2249,44 +2898,30 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
     final dir = await _promptFolderSelection();
     if (dir == null) return;
     final nowStr = DateFormat('yyyyMMdd_HHmm').format(DateTime.now());
+    final List<List<String>> rows = [];
+    for (int i = 0; i < catalog.length; i++) {
+      final item = catalog[i];
+      final st = _getItemCurrentStock(item.id);
+      rows.add(['${i + 1}', item.name.toUpperCase(), item.category, _fmtQty(st), item.uom, st > 0 ? 'In Stock' : 'Out of Stock']);
+    }
+    final sec = _ExportSection(title: '', headers: const ['Sr. No.', 'Item Name', 'Category', 'Stock Balance', 'UOM', 'Status'], rows: rows, colWidths: const [10, 42, 24, 16, 12, 16], leftAlignCols: const {1, 2});
+    final sub = 'Report Date: ${DateFormat('dd-MMM-yyyy').format(DateTime.now())}   |   Total Catalog Items: ${catalog.length}';
     if (!isPdf) {
-      final StringBuffer csv = StringBuffer()
-        ..writeln('\uFEFFSAARI GENERAL STORE - STOCK BALANCE')
-        ..writeln('Item,Category,Stock,UOM');
-      for (var i in catalog) {
-        csv.writeln('"${i.name}","${i.category}",${_getItemCurrentStock(i.id)},"${i.uom}"');
-      }
-      final file = File('${dir.path}/Stock_$nowStr.csv');
-      await file.writeAsString(csv.toString());
-      if (mounted) {
-        showDialog(context: context, builder: (ctx) => AlertDialog(title: const Text('Excel Exported'), content: SelectableText(file.path), actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('OK'))]));
-      }
+      final file = await _generateProfessionalExcel(dir: dir, fileName: 'Stock_Balance_$nowStr.xlsx', sheetName: 'Stock Balance', reportTitle: 'SAARI GENERAL STORE - PHYSICAL STOCK BALANCE', reportSubtitle: sub, sections: [sec]);
+      _showExportSuccessDialog('Excel (.xlsx) Exported', file.path);
     } else {
-      final StringBuffer html = StringBuffer()..writeln('<html><body style="font-family:sans-serif;padding:20px;"><h2>SAARI GENERAL STORE - STOCK BALANCE</h2><table border="1" cellpadding="6" style="border-collapse:collapse;width:100%;"><tr><th>Item</th><th>Category</th><th>Stock Balance</th><th>UOM</th></tr>');
-      for (var i in catalog) {
-        html.writeln('<tr><td>${i.name}</td><td>${i.category}</td><td>${_getItemCurrentStock(i.id)}</td><td>${i.uom}</td></tr>');
-      }
-      html.writeln('</table><br><button onclick="window.print()">Print / Save PDF</button></body></html>');
-      final file = File('${dir.path}/Stock_$nowStr.html');
-      await file.writeAsString(html.toString());
-      if (mounted) {
-        showDialog(context: context, builder: (ctx) => AlertDialog(title: const Text('PDF Exported'), content: SelectableText(file.path), actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('OK'))]));
-      }
+      final file = await _generateProfessionalPdf(dir: dir, fileName: 'Stock_Balance_$nowStr.pdf', reportTitle: 'SAARI GENERAL STORE - PHYSICAL STOCK BALANCE', reportSubtitle: sub, sections: [sec]);
+      _showExportSuccessDialog('PDF (.pdf) Exported', file.path);
     }
   }
 
 // =====================================================================
-// JP REQUEST APPROVAL (ADMIN DELETE/REVIEW), DIRECT ISSUE & LEDGER
+// JP REQUEST APPROVAL, DIRECT ISSUE & LEDGER
 // =====================================================================
 
   Widget _buildJpRequisitionsApprovalScreen() {
     return Scaffold(
-      floatingActionButton: FloatingActionButton.extended(
-        backgroundColor: const Color(0xFF0B2545),
-        icon: const Icon(Icons.send_to_mobile, color: Colors.white),
-        label: const Text('Direct Issue to JP (No Request)', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-        onPressed: _openDirectIssueDialog,
-      ),
+      floatingActionButton: FloatingActionButton.extended(backgroundColor: const Color(0xFF0B2545), icon: const Icon(Icons.send_to_mobile, color: Colors.white), label: const Text('Direct Issue to JP (No Request)', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)), onPressed: _openDirectIssueDialog),
       body: jpRequisitions.isEmpty
           ? const Center(child: Text('No Site Requisitions received from JPs.'))
           : ListView.builder(
@@ -2305,22 +2940,13 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         Expanded(child: Text('${req.jpName} - ${req.reqNo}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13))),
-                        Row(
-                          children: [
-                            if (req.isEdited) ...[
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
-                                decoration: BoxDecoration(color: Colors.amber.shade200, borderRadius: BorderRadius.circular(4)),
-                                child: const Text('EDITED BY JP', style: TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: Colors.brown)),
-                              ),
-                              const SizedBox(width: 4),
-                            ],
-                            Chip(label: Text(req.status, style: TextStyle(color: stColor, fontSize: 10, fontWeight: FontWeight.bold)), backgroundColor: stColor.withOpacity(0.12)),
-                          ],
-                        ),
+                        Row(children: [
+                          if (req.isEdited) ...[Container(padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2), decoration: BoxDecoration(color: Colors.amber.shade200, borderRadius: BorderRadius.circular(4)), child: const Text('EDITED BY JP', style: TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: Colors.brown))), const SizedBox(width: 4)],
+                          Chip(label: Text(req.status, style: TextStyle(color: stColor, fontSize: 10, fontWeight: FontWeight.bold)), backgroundColor: stColor.withOpacity(0.12)),
+                        ]),
                       ],
                     ),
-                    subtitle: Text('Requested: ${req.requestDate} | Required By: ${req.requiredByDate}\nItems: ${req.items.length}${req.isEdited ? " | Last Modified: ${req.lastEditedAt}" : ""}', style: const TextStyle(fontSize: 11)),
+                    subtitle: Text('Requested: ${_fmtPrettyDate(req.requestDate)} | Required By: ${_fmtPrettyDate(req.requiredByDate)}\nItems: ${req.items.length}${req.isEdited ? " | Last Modified: ${req.lastEditedAt}" : ""}', style: const TextStyle(fontSize: 11)),
                     children: [
                       const Divider(height: 1),
                       ...req.items.asMap().entries.map((entry) {
@@ -2331,20 +2957,11 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                           child: Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              Expanded(
-                                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                                  Text(line.itemName, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
-                                  if (line.itemRemarks.isNotEmpty) Text('Note: ${line.itemRemarks}', style: const TextStyle(fontSize: 10, color: Colors.blueGrey)),
-                                ]),
-                              ),
-                              Text('Req: ${line.reqQty} ${line.uom}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11)),
+                              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(line.itemName, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)), if (line.itemRemarks.isNotEmpty) Text('Note: ${line.itemRemarks}', style: const TextStyle(fontSize: 10, color: Colors.blueGrey))])),
+                              Text('Req: ${_fmtQty(line.reqQty)} ${line.uom}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11)),
                               const SizedBox(width: 8),
-                              Text('Issued: ${line.issuedQty} ${line.uom}', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: line.issuedQty >= line.reqQty ? Colors.green : Colors.orange.shade800)),
-                              IconButton(
-                                icon: const Icon(Icons.delete_outline, size: 18, color: Colors.red),
-                                tooltip: 'Remove Item from Request',
-                                onPressed: () => _deleteSingleItemFromJpRequest(req, lineIdx),
-                              ),
+                              Text('Issued: ${_fmtQty(line.issuedQty)} ${line.uom}', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: line.issuedQty >= line.reqQty ? Colors.green : Colors.orange.shade800)),
+                              IconButton(icon: const Icon(Icons.delete_outline, size: 18, color: Colors.red), tooltip: 'Remove Item from Request', onPressed: () => _deleteSingleItemFromJpRequest(req, lineIdx)),
                             ],
                           ),
                         );
@@ -2355,19 +2972,9 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                           spacing: 8,
                           alignment: WrapAlignment.end,
                           children: [
-                            OutlinedButton.icon(
-                              style: OutlinedButton.styleFrom(foregroundColor: Colors.red),
-                              icon: const Icon(Icons.delete, size: 15),
-                              label: const Text('Delete Request', style: TextStyle(fontSize: 11)),
-                              onPressed: () => _deleteJpRequisition(req, requireAdminAuth: true),
-                            ),
+                            OutlinedButton.icon(style: OutlinedButton.styleFrom(foregroundColor: Colors.red), icon: const Icon(Icons.delete, size: 15), label: const Text('Delete Request', style: TextStyle(fontSize: 11)), onPressed: () => _deleteJpRequisition(req, requireAdminAuth: true)),
                             if (req.status != 'Issued')
-                              ElevatedButton.icon(
-                                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFF25F22)),
-                                icon: const Icon(Icons.check, size: 14, color: Colors.white),
-                                label: const Text('Review, Adjust & Issue Material', style: TextStyle(color: Colors.white, fontSize: 11)),
-                                onPressed: () => _openReviewAndIssueDialog(req),
-                              ),
+                              ElevatedButton.icon(style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFF25F22)), icon: const Icon(Icons.check, size: 14, color: Colors.white), label: const Text('Review, Adjust & Issue Material', style: TextStyle(color: Colors.white, fontSize: 11)), onPressed: () => _openReviewAndIssueDialog(req)),
                           ],
                         ),
                       ),
@@ -2385,26 +2992,13 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
     final line = req.items[lineIndex];
     final confirm = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Remove Requested Item?'),
-        content: Text('Remove "${line.itemName} (${line.reqQty} ${line.uom})" from ${req.jpName} request ${req.reqNo}?'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: Colors.red, foregroundColor: Colors.white),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Remove'),
-          ),
-        ],
-      ),
+      builder: (ctx) => AlertDialog(title: const Text('Remove Requested Item?'), content: Text('Remove "${line.itemName} (${_fmtQty(line.reqQty)} ${line.uom})" from ${req.jpName} request ${req.reqNo}?'), actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')), ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: Colors.red, foregroundColor: Colors.white), onPressed: () => Navigator.pop(ctx, true), child: const Text('Remove'))]),
     );
     if (confirm != true) return;
-
     if (req.items.length <= 1) {
       await _deleteJpRequisition(req, requireAdminAuth: false);
       return;
     }
-
     setState(() {
       req.items.removeAt(lineIndex);
       bool allFull = req.items.every((l) => l.issuedQty >= l.reqQty);
@@ -2414,9 +3008,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
     });
     _saveData();
     _syncWithCloud(silent: true);
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Item removed from JP Request.')));
-    }
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Item removed from JP Request.')));
   }
 
   Future<void> _deleteJpRequisition(JpRequisition req, {bool requireAdminAuth = true}) async {
@@ -2424,41 +3016,17 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
     if (!mounted) return;
     final confirm = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Delete JP Request?'),
-        content: Text('Delete request "${req.reqNo}" for ${req.jpName}? It will move to Recycle Bin and sync with Cloud.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: Colors.red, foregroundColor: Colors.white),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
+      builder: (ctx) => AlertDialog(title: const Text('Delete JP Request?'), content: Text('Delete request "${req.reqNo}" for ${req.jpName}? It will move to Recycle Bin and sync with Cloud.'), actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')), ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: Colors.red, foregroundColor: Colors.white), onPressed: () => Navigator.pop(ctx, true), child: const Text('Delete'))]),
     );
     if (confirm != true) return;
-
     setState(() {
       jpRequisitions.removeWhere((r) => r.id == req.id);
       if (!deletedJpReqIds.contains(req.id)) deletedJpReqIds.add(req.id);
-      recycleBin.insert(
-        0,
-        TrashItem(
-          id: req.id,
-          type: 'JP_REQUISITION',
-          title: 'JP Request: ${req.reqNo} (${req.jpName})',
-          subtitle: 'Date: ${req.requestDate} | Items: ${req.items.length}',
-          deletedAt: DateTime.now().toIso8601String(),
-          rawData: req.toMap(),
-        ),
-      );
+      recycleBin.insert(0, TrashItem(id: req.id, type: 'JP_REQUISITION', title: 'JP Request: ${req.reqNo} (${req.jpName})', subtitle: 'Date: ${req.requestDate} | Items: ${req.items.length}', deletedAt: DateTime.now().toIso8601String(), rawData: req.toMap()));
     });
     _saveData();
     _syncWithCloud(silent: true);
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('JP Request moved to Recycle Bin.')));
-    }
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('JP Request moved to Recycle Bin.')));
   }
 
   void _openDirectIssueDialog() {
@@ -2489,22 +3057,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                 backgroundColor: const Color(0xFF0B2545),
                 foregroundColor: Colors.white,
                 title: const Text('Direct Issue to JP', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
-                actions: [
-                  Center(
-                    child: Container(
-                      margin: const EdgeInsets.only(right: 12),
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFF25F22),
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                      child: Text(
-                        'Selected: $selectedCount Items',
-                        style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold),
-                      ),
-                    ),
-                  ),
-                ],
+                actions: [Center(child: Container(margin: const EdgeInsets.only(right: 12), padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5), decoration: BoxDecoration(color: const Color(0xFFF25F22), borderRadius: BorderRadius.circular(16)), child: Text('Selected: $selectedCount Items', style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold))))],
               ),
               body: SafeArea(
                 child: Column(
@@ -2513,17 +3066,9 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                       padding: const EdgeInsets.fromLTRB(10, 10, 10, 6),
                       child: Column(
                         children: [
-                          DropdownButtonFormField<String>(
-                            value: selJp,
-                            items: jpList.map((j) => DropdownMenuItem(value: j.name, child: Text(j.name))).toList(),
-                            onChanged: (v) => setDState(() => selJp = v!),
-                            decoration: const InputDecoration(labelText: 'Select Destination JP *'),
-                          ),
+                          DropdownButtonFormField<String>(value: selJp, items: jpList.map((j) => DropdownMenuItem(value: j.name, child: Text(j.name))).toList(), onChanged: (v) => setDState(() => selJp = v!), decoration: const InputDecoration(labelText: 'Select Destination JP *')),
                           const SizedBox(height: 6),
-                          TextField(
-                            decoration: const InputDecoration(prefixIcon: Icon(Icons.search, size: 18), hintText: 'Search material by any part of name or category...'),
-                            onChanged: (v) => setDState(() => qSearch = v),
-                          ),
+                          TextField(decoration: const InputDecoration(prefixIcon: Icon(Icons.search, size: 18), hintText: 'Search material by any part of name or category...'), onChanged: (v) => setDState(() => qSearch = v)),
                         ],
                       ),
                     ),
@@ -2543,11 +3088,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                                 return Container(
                                   margin: const EdgeInsets.only(bottom: 6),
                                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                                  decoration: BoxDecoration(
-                                    color: isChecked ? const Color(0xFFFFF7ED) : (isRoutine ? const Color(0xFFF0F9FF) : Colors.white),
-                                    borderRadius: BorderRadius.circular(8),
-                                    border: Border.all(color: isChecked ? const Color(0xFFF25F22) : Colors.black12),
-                                  ),
+                                  decoration: BoxDecoration(color: isChecked ? const Color(0xFFFFF7ED) : (isRoutine ? const Color(0xFFF0F9FF) : Colors.white), borderRadius: BorderRadius.circular(8), border: Border.all(color: isChecked ? const Color(0xFFF25F22) : Colors.black12)),
                                   child: Column(
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
@@ -2560,27 +3101,11 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                                               child: Column(
                                                 crossAxisAlignment: CrossAxisAlignment.start,
                                                 children: [
-                                                  Row(
-                                                    children: [
-                                                      if (isRoutine)
-                                                        Container(
-                                                          margin: const EdgeInsets.only(right: 5),
-                                                          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                                                          decoration: BoxDecoration(color: const Color(0xFF0B2545), borderRadius: BorderRadius.circular(4)),
-                                                          child: const Text('ROUTINE', style: TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold)),
-                                                        ),
-                                                      Expanded(
-                                                        child: Text(
-                                                          item.name,
-                                                          style: TextStyle(fontWeight: isChecked || isRoutine ? FontWeight.bold : FontWeight.w500, fontSize: 13),
-                                                        ),
-                                                      ),
-                                                    ],
-                                                  ),
-                                                  Text(
-                                                    'Stock: $curStock ${item.uom} | ${item.category}',
-                                                    style: TextStyle(fontSize: 11, color: curStock > 0 ? Colors.green.shade700 : Colors.red),
-                                                  ),
+                                                  Row(children: [
+                                                    if (isRoutine) Container(margin: const EdgeInsets.only(right: 5), padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1), decoration: BoxDecoration(color: const Color(0xFF0B2545), borderRadius: BorderRadius.circular(4)), child: const Text('ROUTINE', style: TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold))),
+                                                    Expanded(child: Text(item.name, style: TextStyle(fontWeight: isChecked || isRoutine ? FontWeight.bold : FontWeight.w500, fontSize: 13))),
+                                                  ]),
+                                                  Text('Stock: ${_fmtQty(curStock)} ${item.uom} | ${item.category}', style: TextStyle(fontSize: 11, color: curStock > 0 ? Colors.green.shade700 : Colors.red)),
                                                 ],
                                               ),
                                             ),
@@ -2594,41 +3119,9 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                                           child: Row(
                                             children: [
                                               const Text('Issue Qty: ', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF0B2545))),
-                                              IconButton(
-                                                constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-                                                padding: EdgeInsets.zero,
-                                                icon: const Icon(Icons.remove_circle, size: 22, color: Colors.red),
-                                                onPressed: () {
-                                                  double q = double.tryParse(ctrl.text) ?? 1;
-                                                  if (q > 1) {
-                                                    ctrl.text = (q - 1).toStringAsFixed(0);
-                                                    setDState(() {});
-                                                  }
-                                                },
-                                              ),
-                                              SizedBox(
-                                                width: 78,
-                                                child: TextField(
-                                                  controller: ctrl,
-                                                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                                                  textAlign: TextAlign.center,
-                                                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
-                                                  decoration: const InputDecoration(
-                                                    isDense: true,
-                                                    contentPadding: EdgeInsets.symmetric(horizontal: 6, vertical: 8),
-                                                  ),
-                                                ),
-                                              ),
-                                              IconButton(
-                                                constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-                                                padding: EdgeInsets.zero,
-                                                icon: const Icon(Icons.add_circle, size: 22, color: Colors.green),
-                                                onPressed: () {
-                                                  double q = double.tryParse(ctrl.text) ?? 0;
-                                                  ctrl.text = (q + 1).toStringAsFixed(0);
-                                                  setDState(() {});
-                                                },
-                                              ),
+                                              IconButton(constraints: const BoxConstraints(minWidth: 36, minHeight: 36), padding: EdgeInsets.zero, icon: const Icon(Icons.remove_circle, size: 22, color: Colors.red), onPressed: () { double q = double.tryParse(ctrl.text) ?? 1; if (q > 1) { ctrl.text = (q - 1).toStringAsFixed(0); setDState(() {}); } }),
+                                              SizedBox(width: 78, child: TextField(controller: ctrl, keyboardType: const TextInputType.numberWithOptions(decimal: true), textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14), decoration: const InputDecoration(isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 6, vertical: 8)))),
+                                              IconButton(constraints: const BoxConstraints(minWidth: 36, minHeight: 36), padding: EdgeInsets.zero, icon: const Icon(Icons.add_circle, size: 22, color: Colors.green), onPressed: () { double q = double.tryParse(ctrl.text) ?? 0; ctrl.text = (q + 1).toStringAsFixed(0); setDState(() {}); }),
                                               const SizedBox(width: 6),
                                               Text(item.uom, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
                                             ],
@@ -2640,18 +3133,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                                             Checkbox(value: retMap[item.id] ?? false, onChanged: (v) => setDState(() => retMap[item.id] = v ?? false)),
                                             const Text('Returnable', style: TextStyle(fontSize: 11, color: Colors.teal, fontWeight: FontWeight.bold)),
                                             const SizedBox(width: 8),
-                                            Expanded(
-                                              child: TextField(
-                                                controller: srCtrls[item.id],
-                                                style: const TextStyle(fontSize: 11),
-                                                decoration: const InputDecoration(
-                                                  isDense: true,
-                                                  labelText: 'Serial No (Optional)',
-                                                  hintText: 'Enter serial number',
-                                                  contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-                                                ),
-                                              ),
-                                            ),
+                                            Expanded(child: TextField(controller: srCtrls[item.id], style: const TextStyle(fontSize: 11), decoration: const InputDecoration(isDense: true, labelText: 'Serial No (Optional)', hintText: 'Enter serial number', contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 8)))),
                                           ],
                                         ),
                                         if (retMap[item.id] == true)
@@ -2675,18 +3157,11 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                     ),
                     Container(
                       padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        border: const Border(top: BorderSide(color: Colors.black12)),
-                        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.06), blurRadius: 4, offset: const Offset(0, -2))],
-                      ),
+                      decoration: BoxDecoration(color: Colors.white, border: const Border(top: BorderSide(color: Colors.black12)), boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.06), blurRadius: 4, offset: const Offset(0, -2))]),
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text(
-                            'Total Selected: $selectedCount Item(s)',
-                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF0B2545)),
-                          ),
+                          Text('Total Selected: $selectedCount Item(s)', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF0B2545))),
                           Row(
                             children: [
                               TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
@@ -2699,22 +3174,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                                     if (chk[item.id] == true) {
                                       double q = double.tryParse(qCtrls[item.id]?.text ?? '0') ?? 0;
                                       if (q > 0) {
-                                        issues.add(StoreTx(
-                                          id: const Uuid().v4(),
-                                          type: 'ISSUE',
-                                          itemId: item.id,
-                                          itemName: item.name,
-                                          category: item.category,
-                                          uom: item.uom,
-                                          qty: q,
-                                          date: DateFormat('yyyy-MM-dd').format(DateTime.now()),
-                                          jpName: selJp,
-                                          serialNo: srCtrls[item.id]?.text.trim() ?? '',
-                                          isReturnable: retMap[item.id] ?? false,
-                                          returnDueDate: retMap[item.id] == true ? (dueMap[item.id] ?? '') : '',
-                                          remarks: 'Direct Issue without Request',
-                                          updatedAt: DateTime.now().toIso8601String(),
-                                        ));
+                                        issues.add(StoreTx(id: const Uuid().v4(), type: 'ISSUE', itemId: item.id, itemName: item.name, category: item.category, uom: item.uom, qty: q, date: DateFormat('yyyy-MM-dd').format(DateTime.now()), jpName: selJp, serialNo: srCtrls[item.id]?.text.trim() ?? '', isReturnable: retMap[item.id] ?? false, returnDueDate: retMap[item.id] == true ? (dueMap[item.id] ?? '') : '', remarks: 'Direct Issue without Request', updatedAt: DateTime.now().toIso8601String()));
                                       }
                                     }
                                   }
@@ -2763,16 +3223,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                 backgroundColor: const Color(0xFF0B2545),
                 foregroundColor: Colors.white,
                 title: Text('Issue to ${req.jpName}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
-                actions: [
-                  Center(
-                    child: Container(
-                      margin: const EdgeInsets.only(right: 12),
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                      decoration: BoxDecoration(color: const Color(0xFFF25F22), borderRadius: BorderRadius.circular(16)),
-                      child: Text('Issuing: $issuingCount / ${req.items.length}', style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold)),
-                    ),
-                  ),
-                ],
+                actions: [Center(child: Container(margin: const EdgeInsets.only(right: 12), padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5), decoration: BoxDecoration(color: const Color(0xFFF25F22), borderRadius: BorderRadius.circular(16)), child: Text('Issuing: $issuingCount / ${req.items.length}', style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold))))],
               ),
               body: SafeArea(
                 child: Column(
@@ -2794,48 +3245,15 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(line.itemName, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                                Text('Requested: ${line.reqQty} ${line.uom} | In-Stock: $curStock', style: TextStyle(fontSize: 11, color: curStock > 0 ? Colors.green.shade700 : Colors.red)),
+                                Text('Requested: ${_fmtQty(line.reqQty)} ${line.uom} | In-Stock: ${_fmtQty(curStock)}', style: TextStyle(fontSize: 11, color: curStock > 0 ? Colors.green.shade700 : Colors.red)),
                                 if (line.itemRemarks.isNotEmpty) Text('JP Note: ${line.itemRemarks}', style: const TextStyle(fontSize: 11, color: Colors.blueGrey)),
                                 const SizedBox(height: 6),
                                 Row(
                                   children: [
                                     const Text('Issue Qty: ', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF0B2545))),
-                                    IconButton(
-                                      constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-                                      padding: EdgeInsets.zero,
-                                      icon: const Icon(Icons.remove_circle, size: 22, color: Colors.red),
-                                      onPressed: () {
-                                        double q = double.tryParse(ctrl.text) ?? 0;
-                                        if (q > 0) {
-                                          ctrl.text = (q - 1).toStringAsFixed(0);
-                                          setDState(() {});
-                                        }
-                                      },
-                                    ),
-                                    SizedBox(
-                                      width: 78,
-                                      child: TextField(
-                                        controller: ctrl,
-                                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                                        textAlign: TextAlign.center,
-                                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
-                                        onChanged: (_) => setDState(() {}),
-                                        decoration: const InputDecoration(
-                                          isDense: true,
-                                          contentPadding: EdgeInsets.symmetric(horizontal: 6, vertical: 8),
-                                        ),
-                                      ),
-                                    ),
-                                    IconButton(
-                                      constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-                                      padding: EdgeInsets.zero,
-                                      icon: const Icon(Icons.add_circle, size: 22, color: Colors.green),
-                                      onPressed: () {
-                                        double q = double.tryParse(ctrl.text) ?? 0;
-                                        ctrl.text = (q + 1).toStringAsFixed(0);
-                                        setDState(() {});
-                                      },
-                                    ),
+                                    IconButton(constraints: const BoxConstraints(minWidth: 36, minHeight: 36), padding: EdgeInsets.zero, icon: const Icon(Icons.remove_circle, size: 22, color: Colors.red), onPressed: () { double q = double.tryParse(ctrl.text) ?? 0; if (q > 0) { ctrl.text = (q - 1).toStringAsFixed(0); setDState(() {}); } }),
+                                    SizedBox(width: 78, child: TextField(controller: ctrl, keyboardType: const TextInputType.numberWithOptions(decimal: true), textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14), onChanged: (_) => setDState(() {}), decoration: const InputDecoration(isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 6, vertical: 8)))),
+                                    IconButton(constraints: const BoxConstraints(minWidth: 36, minHeight: 36), padding: EdgeInsets.zero, icon: const Icon(Icons.add_circle, size: 22, color: Colors.green), onPressed: () { double q = double.tryParse(ctrl.text) ?? 0; ctrl.text = (q + 1).toStringAsFixed(0); setDState(() {}); }),
                                     const SizedBox(width: 6),
                                     Text(line.uom, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
                                   ],
@@ -2846,18 +3264,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                                     Checkbox(value: retMap[line.itemId] ?? false, onChanged: (v) => setDState(() => retMap[line.itemId] = v ?? false)),
                                     const Text('Returnable Item', style: TextStyle(fontSize: 11, color: Colors.teal, fontWeight: FontWeight.bold)),
                                     const SizedBox(width: 8),
-                                    Expanded(
-                                      child: TextField(
-                                        controller: srCtrls[line.itemId],
-                                        style: const TextStyle(fontSize: 11),
-                                        decoration: const InputDecoration(
-                                          isDense: true,
-                                          labelText: 'Serial No (Optional)',
-                                          hintText: 'Enter serial number',
-                                          contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-                                        ),
-                                      ),
-                                    ),
+                                    Expanded(child: TextField(controller: srCtrls[line.itemId], style: const TextStyle(fontSize: 11), decoration: const InputDecoration(isDense: true, labelText: 'Serial No (Optional)', hintText: 'Enter serial number', contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 8)))),
                                   ],
                                 ),
                                 if (retMap[line.itemId] == true)
@@ -2880,18 +3287,11 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                     ),
                     Container(
                       padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        border: const Border(top: BorderSide(color: Colors.black12)),
-                        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.06), blurRadius: 4, offset: const Offset(0, -2))],
-                      ),
+                      decoration: BoxDecoration(color: Colors.white, border: const Border(top: BorderSide(color: Colors.black12)), boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.06), blurRadius: 4, offset: const Offset(0, -2))]),
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text(
-                            'Issuing: $issuingCount Item(s)',
-                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF0B2545)),
-                          ),
+                          Text('Issuing: $issuingCount Item(s)', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF0B2545))),
                           Row(
                             children: [
                               TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
@@ -2905,23 +3305,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                                       double issueQ = double.tryParse(issueCtrls[line.itemId]?.text ?? '0') ?? 0;
                                       if (issueQ > 0) {
                                         anyIssued = true;
-                                        transactions.add(StoreTx(
-                                          id: const Uuid().v4(),
-                                          type: 'ISSUE',
-                                          itemId: line.itemId,
-                                          itemName: line.itemName,
-                                          category: '',
-                                          uom: line.uom,
-                                          qty: issueQ,
-                                          date: DateFormat('yyyy-MM-dd').format(DateTime.now()),
-                                          jpName: req.jpName,
-                                          serialNo: srCtrls[line.itemId]?.text.trim() ?? '',
-                                          isReturnable: retMap[line.itemId] ?? false,
-                                          returnDueDate: retMap[line.itemId] == true ? (dueMap[line.itemId] ?? '') : '',
-                                          remarks: 'Issued against JP Req #${req.reqNo}',
-                                          requisitionId: req.id,
-                                          updatedAt: DateTime.now().toIso8601String(),
-                                        ));
+                                        transactions.add(StoreTx(id: const Uuid().v4(), type: 'ISSUE', itemId: line.itemId, itemName: line.itemName, category: '', uom: line.uom, qty: issueQ, date: DateFormat('yyyy-MM-dd').format(DateTime.now()), jpName: req.jpName, serialNo: srCtrls[line.itemId]?.text.trim() ?? '', isReturnable: retMap[line.itemId] ?? false, returnDueDate: retMap[line.itemId] == true ? (dueMap[line.itemId] ?? '') : '', remarks: 'Issued against JP Req #${req.reqNo}', requisitionId: req.id, updatedAt: DateTime.now().toIso8601String()));
                                       }
                                       line.issuedQty += issueQ;
                                       if (line.issuedQty < line.reqQty) allFull = false;
@@ -2953,12 +3337,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
 
   Widget _buildJpScreen() {
     return Scaffold(
-      floatingActionButton: FloatingActionButton.extended(
-        backgroundColor: const Color(0xFF0B2545),
-        icon: const Icon(Icons.person_add, color: Colors.white),
-        label: const Text('Add New JP', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-        onPressed: () => _openJpDialog(),
-      ),
+      floatingActionButton: FloatingActionButton.extended(backgroundColor: const Color(0xFF0B2545), icon: const Icon(Icons.person_add, color: Colors.white), label: const Text('Add New JP', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)), onPressed: () => _openJpDialog()),
       body: jpList.isEmpty
           ? const Center(child: Text('No JPs Configured.'))
           : ListView.builder(
@@ -2978,13 +3357,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                     leading: const CircleAvatar(backgroundColor: Color(0xFF0B2545), child: Icon(Icons.engineering, color: Colors.white, size: 18)),
                     title: Text(jp.name, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
                     subtitle: Text('Location: ${jp.location} | User: ${jp.username} | Pass: ${jp.password} | Issues: $totalIssues'),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        IconButton(icon: const Icon(Icons.edit, size: 16, color: Colors.blue), tooltip: 'Edit JP Account', onPressed: () => _openJpDialog(existingJp: jp)),
-                        IconButton(icon: const Icon(Icons.delete, size: 16, color: Colors.red), tooltip: 'Delete JP Account', onPressed: () => _deleteJpProfile(jp)),
-                      ],
-                    ),
+                    trailing: Row(mainAxisSize: MainAxisSize.min, children: [IconButton(icon: const Icon(Icons.edit, size: 16, color: Colors.blue), tooltip: 'Edit JP Account', onPressed: () => _openJpDialog(existingJp: jp)), IconButton(icon: const Icon(Icons.delete, size: 16, color: Colors.red), tooltip: 'Delete JP Account', onPressed: () => _deleteJpProfile(jp))]),
                   ),
                 );
               },
@@ -3035,14 +3408,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                   }
                 }
               } else {
-                jpList.add(JpProfile(
-                  id: const Uuid().v4(),
-                  name: n,
-                  location: locCtrl.text.trim(),
-                  username: u,
-                  password: p,
-                  updatedAt: DateTime.now().toIso8601String(),
-                ));
+                jpList.add(JpProfile(id: const Uuid().v4(), name: n, location: locCtrl.text.trim(), username: u, password: p, updatedAt: DateTime.now().toIso8601String()));
               }
             });
             _saveData();
@@ -3056,44 +3422,16 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
             content: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                TextField(
-                  controller: nameCtrl,
-                  autofocus: true,
-                  textInputAction: TextInputAction.next,
-                  onSubmitted: (_) => FocusScope.of(context).nextFocus(),
-                  decoration: const InputDecoration(labelText: 'JP Name *', hintText: 'e.g. JP-Alpha (Site 1)'),
-                ),
+                TextField(controller: nameCtrl, autofocus: true, textInputAction: TextInputAction.next, onSubmitted: (_) => FocusScope.of(context).nextFocus(), decoration: const InputDecoration(labelText: 'JP Name *', hintText: 'e.g. JP-Alpha (Site 1)')),
                 const SizedBox(height: 6),
-                TextField(
-                  controller: locCtrl,
-                  textInputAction: TextInputAction.next,
-                  onSubmitted: (_) => FocusScope.of(context).nextFocus(),
-                  decoration: const InputDecoration(labelText: 'Location / Line', hintText: 'e.g. Yard 1'),
-                ),
+                TextField(controller: locCtrl, textInputAction: TextInputAction.next, onSubmitted: (_) => FocusScope.of(context).nextFocus(), decoration: const InputDecoration(labelText: 'Location / Line', hintText: 'e.g. Yard 1')),
                 const SizedBox(height: 6),
-                TextField(
-                  controller: userCtrl,
-                  textInputAction: TextInputAction.next,
-                  onSubmitted: (_) => FocusScope.of(context).nextFocus(),
-                  decoration: const InputDecoration(labelText: 'Login Username *', hintText: 'Enter login username'),
-                ),
+                TextField(controller: userCtrl, textInputAction: TextInputAction.next, onSubmitted: (_) => FocusScope.of(context).nextFocus(), decoration: const InputDecoration(labelText: 'Login Username *', hintText: 'Enter login username')),
                 const SizedBox(height: 6),
-                TextField(
-                  controller: passCtrl,
-                  textInputAction: TextInputAction.done,
-                  onSubmitted: (_) => saveJp(),
-                  decoration: InputDecoration(
-                    labelText: 'Login Password / PIN *',
-                    hintText: 'Enter login password',
-                    errorText: err.isNotEmpty ? err : null,
-                  ),
-                ),
+                TextField(controller: passCtrl, textInputAction: TextInputAction.done, onSubmitted: (_) => saveJp(), decoration: InputDecoration(labelText: 'Login Password / PIN *', hintText: 'Enter login password', errorText: err.isNotEmpty ? err : null)),
               ],
             ),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-              ElevatedButton(onPressed: saveJp, child: const Text('Save')),
-            ],
+            actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')), ElevatedButton(onPressed: saveJp, child: const Text('Save'))],
           );
         },
       ),
@@ -3156,21 +3494,9 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                 foregroundColor: Colors.white,
                 title: Text('${jp.name} - Ledger', style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
                 actions: [
-                  IconButton(
-                    icon: const Icon(Icons.restore_from_trash),
-                    tooltip: 'Recycle Bin',
-                    onPressed: () => _openRecycleBinScreen(onChanged: () => setPState(() {})),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.table_chart),
-                    tooltip: 'Export Excel (CSV)',
-                    onPressed: () => _exportJpLedgerDoc(jp, filteredTx, summaryList, fromDate, toDate, isPdf: false),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.picture_as_pdf),
-                    tooltip: 'Export PDF',
-                    onPressed: () => _exportJpLedgerDoc(jp, filteredTx, summaryList, fromDate, toDate, isPdf: true),
-                  ),
+                  IconButton(icon: const Icon(Icons.restore_from_trash), tooltip: 'Recycle Bin', onPressed: () => _openRecycleBinScreen(onChanged: () => setPState(() {}))),
+                  IconButton(icon: const Icon(Icons.table_chart), tooltip: 'Export Excel (.xlsx)', onPressed: () => _exportJpLedgerDoc(jp, filteredTx, summaryList, fromDate, toDate, isPdf: false)),
+                  IconButton(icon: const Icon(Icons.picture_as_pdf), tooltip: 'Export PDF (.pdf)', onPressed: () => _exportJpLedgerDoc(jp, filteredTx, summaryList, fromDate, toDate, isPdf: true)),
                 ],
               ),
               body: Column(
@@ -3185,14 +3511,9 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                             Expanded(
                               child: OutlinedButton.icon(
                                 icon: const Icon(Icons.date_range, size: 14),
-                                label: Text(fromDate.isEmpty ? 'From Date: All' : 'From: $fromDate', style: const TextStyle(fontSize: 11)),
+                                label: Text(fromDate.isEmpty ? 'From Date: All' : 'From: ${_fmtPrettyDate(fromDate)}', style: const TextStyle(fontSize: 11)),
                                 onPressed: () async {
-                                  final d = await showDatePicker(
-                                    context: ctx,
-                                    initialDate: DateTime.tryParse(fromDate) ?? DateTime.now(),
-                                    firstDate: DateTime(2020),
-                                    lastDate: DateTime(2035),
-                                  );
+                                  final d = await showDatePicker(context: ctx, initialDate: DateTime.tryParse(fromDate) ?? DateTime.now(), firstDate: DateTime(2020), lastDate: DateTime(2035));
                                   if (d != null) setPState(() => fromDate = DateFormat('yyyy-MM-dd').format(d));
                                 },
                               ),
@@ -3201,37 +3522,19 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                             Expanded(
                               child: OutlinedButton.icon(
                                 icon: const Icon(Icons.date_range, size: 14),
-                                label: Text(toDate.isEmpty ? 'To Date: All' : 'To: $toDate', style: const TextStyle(fontSize: 11)),
+                                label: Text(toDate.isEmpty ? 'To Date: All' : 'To: ${_fmtPrettyDate(toDate)}', style: const TextStyle(fontSize: 11)),
                                 onPressed: () async {
-                                  final d = await showDatePicker(
-                                    context: ctx,
-                                    initialDate: DateTime.tryParse(toDate) ?? DateTime.now(),
-                                    firstDate: DateTime(2020),
-                                    lastDate: DateTime(2035),
-                                  );
+                                  final d = await showDatePicker(context: ctx, initialDate: DateTime.tryParse(toDate) ?? DateTime.now(), firstDate: DateTime(2020), lastDate: DateTime(2035));
                                   if (d != null) setPState(() => toDate = DateFormat('yyyy-MM-dd').format(d));
                                 },
                               ),
                             ),
                             if (fromDate.isNotEmpty || toDate.isNotEmpty)
-                              IconButton(
-                                icon: const Icon(Icons.clear, size: 18, color: Colors.red),
-                                tooltip: 'Clear Date Filter',
-                                onPressed: () => setPState(() {
-                                  fromDate = '';
-                                  toDate = '';
-                                }),
-                              ),
+                              IconButton(icon: const Icon(Icons.clear, size: 18, color: Colors.red), tooltip: 'Clear Date Filter', onPressed: () => setPState(() { fromDate = ''; toDate = ''; })),
                           ],
                         ),
                         const SizedBox(height: 6),
-                        TextField(
-                          decoration: const InputDecoration(
-                            prefixIcon: Icon(Icons.search, size: 16),
-                            hintText: 'Search by item name, serial no, or remarks...',
-                          ),
-                          onChanged: (v) => setPState(() => searchTxt = v),
-                        ),
+                        TextField(decoration: const InputDecoration(prefixIcon: Icon(Icons.search, size: 16), hintText: 'Search by item name, serial no, or remarks...'), onChanged: (v) => setPState(() => searchTxt = v)),
                       ],
                     ),
                   ),
@@ -3241,24 +3544,14 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                       color: const Color(0xFFEBF5FF),
                       child: ExpansionTile(
                         initiallyExpanded: true,
-                        title: Text(
-                          'Total Summary (${summaryList.length} Items | ${filteredTx.length} Records)',
-                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0B2545)),
-                        ),
+                        title: Text('Total Summary (${summaryList.length} Items | ${filteredTx.length} Records)', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0B2545))),
                         children: [
                           ...summaryList.map((s) {
                             final issued = s['issued'] as double;
                             final returned = s['returned'] as double;
-                            final net = issued - returned;
                             return Padding(
                               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-                              child: Row(
-                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Expanded(child: Text('${s['itemName']}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
-                                  Text('Issued: $issued  |  Ret: $returned  |  Net: $net ${s['uom']}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF0B2545))),
-                                ],
-                              ),
+                              child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Expanded(child: Text('${s['itemName']}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12))), Text('Issued: ${_fmtQty(issued)}  |  Ret: ${_fmtQty(returned)}  |  Net: ${_fmtQty(issued - returned)} ${s['uom']}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF0B2545)))]),
                             );
                           }),
                           Padding(
@@ -3266,19 +3559,9 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                             child: Row(
                               mainAxisAlignment: MainAxisAlignment.end,
                               children: [
-                                ElevatedButton.icon(
-                                  style: ElevatedButton.styleFrom(backgroundColor: Colors.green, foregroundColor: Colors.white),
-                                  icon: const Icon(Icons.table_chart, size: 14),
-                                  label: const Text('Export Excel Sheet', style: TextStyle(fontSize: 11)),
-                                  onPressed: () => _exportJpLedgerDoc(jp, filteredTx, summaryList, fromDate, toDate, isPdf: false),
-                                ),
+                                ElevatedButton.icon(style: ElevatedButton.styleFrom(backgroundColor: Colors.green, foregroundColor: Colors.white), icon: const Icon(Icons.table_chart, size: 14), label: const Text('Export Excel (.xlsx)', style: TextStyle(fontSize: 11)), onPressed: () => _exportJpLedgerDoc(jp, filteredTx, summaryList, fromDate, toDate, isPdf: false)),
                                 const SizedBox(width: 8),
-                                ElevatedButton.icon(
-                                  style: ElevatedButton.styleFrom(backgroundColor: Colors.red, foregroundColor: Colors.white),
-                                  icon: const Icon(Icons.picture_as_pdf, size: 14),
-                                  label: const Text('Export PDF', style: TextStyle(fontSize: 11)),
-                                  onPressed: () => _exportJpLedgerDoc(jp, filteredTx, summaryList, fromDate, toDate, isPdf: true),
-                                ),
+                                ElevatedButton.icon(style: ElevatedButton.styleFrom(backgroundColor: Colors.red, foregroundColor: Colors.white), icon: const Icon(Icons.picture_as_pdf, size: 14), label: const Text('Export PDF', style: TextStyle(fontSize: 11)), onPressed: () => _exportJpLedgerDoc(jp, filteredTx, summaryList, fromDate, toDate, isPdf: true)),
                               ],
                             ),
                           ),
@@ -3302,40 +3585,18 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                                 decoration: _cardTouchStyle(t.id, defaultBg: dateBg, defaultBorder: dateBorder),
                                 child: ListTile(
                                   onTap: () => _toggleTouch(t.id),
-                                  title: Text(
-                                    '${t.itemName} - ${t.qty} ${t.uom}${t.serialNo.isNotEmpty ? " (Sr: ${t.serialNo})" : ""}',
-                                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
-                                  ),
-                                  subtitle: Text(
-                                    'Date: ${t.date} | ${t.type} ${t.isReturnable ? (t.isReturned ? "[Returned]" : "[Due: ${t.returnDueDate}]") : ""}'
-                                    '${t.remarks.isNotEmpty ? "\nRemarks: ${t.remarks}" : ""}',
-                                    style: const TextStyle(fontSize: 11),
-                                  ),
+                                  title: Text('${t.itemName} - ${_fmtQty(t.qty)} ${t.uom}${t.serialNo.isNotEmpty ? " (Sr: ${t.serialNo})" : ""}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                                  subtitle: Text('Date: ${_fmtPrettyDate(t.date)} | ${t.type} ${t.isReturnable ? (t.isReturned ? "[Returned]" : "[Due: ${_fmtPrettyDate(t.returnDueDate)}]") : ""}${t.remarks.isNotEmpty ? "\nRemarks: ${t.remarks}" : ""}', style: const TextStyle(fontSize: 11)),
                                   trailing: Wrap(
                                     spacing: 2,
                                     crossAxisAlignment: WrapCrossAlignment.center,
                                     children: [
                                       if (t.isReturnable && !t.isReturned && t.type == 'ISSUE') ...[
-                                        IconButton(
-                                          icon: const Icon(Icons.event_repeat, size: 18, color: Colors.deepPurple),
-                                          tooltip: 'Extend Return Date',
-                                          onPressed: () => _openExtendDueDateDialog(t, () => setPState(() {})),
-                                        ),
-                                        ElevatedButton(
-                                          onPressed: () => _markItemReturned(t, () => setPState(() {})),
-                                          child: const Text('Return', style: TextStyle(fontSize: 10)),
-                                        ),
+                                        IconButton(icon: const Icon(Icons.event_repeat, size: 18, color: Colors.deepPurple), tooltip: 'Extend Return Date', onPressed: () => _openExtendDueDateDialog(t, () => setPState(() {}))),
+                                        ElevatedButton(onPressed: () => _markItemReturned(t, () => setPState(() {})), child: const Text('Return', style: TextStyle(fontSize: 10))),
                                       ],
-                                      IconButton(
-                                        icon: const Icon(Icons.edit, size: 17, color: Colors.blue),
-                                        tooltip: 'Edit Entry',
-                                        onPressed: () => _openEditTxDialog(t, () => setPState(() {})),
-                                      ),
-                                      IconButton(
-                                        icon: const Icon(Icons.delete, size: 17, color: Colors.red),
-                                        tooltip: 'Delete Entry',
-                                        onPressed: () => _deleteTx(t, () => setPState(() {})),
-                                      ),
+                                      IconButton(icon: const Icon(Icons.edit, size: 17, color: Colors.blue), tooltip: 'Edit Entry', onPressed: () => _openEditTxDialog(t, () => setPState(() {}))),
+                                      IconButton(icon: const Icon(Icons.delete, size: 17, color: Colors.red), tooltip: 'Delete Entry', onPressed: () => _deleteTx(t, () => setPState(() {}))),
                                     ],
                                   ),
                                 ),
@@ -3352,78 +3613,50 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
     );
   }
 
-  Future<void> _exportJpLedgerDoc(
-    JpProfile jp,
-    List<StoreTx> list,
-    List<Map<String, dynamic>> summaryList,
-    String fromDate,
-    String toDate, {
-    required bool isPdf,
-  }) async {
+  Future<void> _exportJpLedgerDoc(JpProfile jp, List<StoreTx> list, List<Map<String, dynamic>> summaryList, String fromDate, String toDate, {required bool isPdf}) async {
     final dir = await _promptFolderSelection();
     if (dir == null) return;
     final nowStr = DateFormat('yyyyMMdd_HHmm').format(DateTime.now());
     final safeJp = jp.name.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
-    final periodLabel = '${fromDate.isEmpty ? "Start" : fromDate} to ${toDate.isEmpty ? "All Dates" : toDate}';
+    final periodLabel = '${fromDate.isEmpty ? "Start" : _fmtPrettyDate(fromDate)} to ${toDate.isEmpty ? "All Dates" : _fmtPrettyDate(toDate)}';
+
+    final List<_ExportSection> sections = [];
+    if (summaryList.isNotEmpty) {
+      final sumRows = <List<String>>[];
+      for (int i = 0; i < summaryList.length; i++) {
+        final s = summaryList[i];
+        final issued = s['issued'] as double;
+        final returned = s['returned'] as double;
+        sumRows.add(['${i + 1}', (s['itemName'] as String).toUpperCase(), _fmtQty(issued), _fmtQty(returned), _fmtQty(issued - returned), s['uom'] as String]);
+      }
+      sections.add(_ExportSection(title: 'TOTAL SUMMARY (ITEM-WISE)', headers: const ['Sr. No.', 'Item Name', 'Total Issued', 'Total Returned', 'Net With JP', 'UOM'], rows: sumRows, colWidths: const [9, 40, 15, 16, 15, 12], leftAlignCols: const {1}));
+    }
+
+    final detRows = <List<String>>[];
+    for (int i = 0; i < list.length; i++) {
+      final t = list[i];
+      String retStatus = 'Consumable';
+      if (t.isReturnable) {
+        if (t.isReturned) {
+          retStatus = 'Returned';
+        } else {
+          final due = DateTime.tryParse(t.returnDueDate);
+          retStatus = (due != null && due.isBefore(DateTime.now())) ? 'OVERDUE' : 'Pending Return';
+        }
+      }
+      detRows.add(['${i + 1}', _fmtPrettyDate(t.date), t.type, t.itemName.toUpperCase(), '${_fmtQty(t.qty)} ${t.uom}', t.serialNo, retStatus, t.returnDueDate.isNotEmpty ? _fmtPrettyDate(t.returnDueDate) : '', t.remarks]);
+    }
+    sections.add(_ExportSection(title: 'DETAILED MATERIAL RECORDS', headers: const ['Sr. No.', 'Date', 'Type', 'Item Name', 'Qty', 'Serial No', 'Status', 'Due Date', 'Remarks'], rows: detRows, colWidths: const [8, 15, 11, 36, 13, 14, 15, 15, 22], leftAlignCols: const {3, 8}));
+
+    final title = 'SAARI GENERAL STORE - JP MATERIAL LEDGER';
+    final sub = 'JP Name: ${jp.name}   |   Location: ${jp.location}   |   Period: $periodLabel';
 
     if (!isPdf) {
-      final StringBuffer csv = StringBuffer()
-        ..writeln('\uFEFFSAARI GENERAL STORE - JP MATERIAL LEDGER')
-        ..writeln('JP Name: "${jp.name}" | Location: "${jp.location}" | Period: "$periodLabel"')
-        ..writeln('')
-        ..writeln('TOTAL SUMMARY (ITEM-WISE)')
-        ..writeln('Item Name,Total Issued,Total Returned,Net With JP,UOM');
-      for (var s in summaryList) {
-        final issued = s['issued'] as double;
-        final returned = s['returned'] as double;
-        final net = issued - returned;
-        csv.writeln('"${s['itemName']}",$issued,$returned,$net,"${s['uom']}"');
-      }
-      csv
-        ..writeln('')
-        ..writeln('DETAILED MATERIAL RECORDS')
-        ..writeln('Date,Type,Item Name,Qty,UOM,Serial No,Returnable,Return Status,Due Date,Remarks');
-      for (var t in list) {
-        final retStatus = t.isReturnable ? (t.isReturned ? 'Returned' : 'Pending Return') : 'Consumable';
-        csv.writeln('"${t.date}","${t.type}","${t.itemName}",${t.qty},"${t.uom}","${t.serialNo}","${t.isReturnable ? "Yes" : "No"}","$retStatus","${t.returnDueDate}","${t.remarks}"');
-      }
-      final file = File('${dir.path}/JP_Ledger_${safeJp}_$nowStr.csv');
-      await file.writeAsString(csv.toString());
-      if (mounted) {
-        showDialog(
-          context: context,
-          builder: (ctx) => AlertDialog(title: const Text('JP Excel Sheet Exported'), content: SelectableText(file.path), actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('OK'))]),
-        );
-      }
+      final file = await _generateProfessionalExcel(dir: dir, fileName: 'JP_Ledger_${safeJp}_$nowStr.xlsx', sheetName: 'JP Ledger', reportTitle: title, reportSubtitle: sub, sections: sections);
+      _showExportSuccessDialog('JP Excel (.xlsx) Exported', file.path);
     } else {
-      final StringBuffer html = StringBuffer()
-        ..writeln('<html><head><meta charset="utf-8"></head><body style="font-family:sans-serif;padding:20px;">')
-        ..writeln('<h2>SAARI GENERAL STORE - JP MATERIAL LEDGER</h2>')
-        ..writeln('<p><b>JP Name:</b> ${jp.name} | <b>Location:</b> ${jp.location} | <b>Period:</b> $periodLabel</p>')
-        ..writeln('<h3>Total Summary (Item-Wise)</h3>')
-        ..writeln('<table border="1" cellpadding="6" style="border-collapse:collapse;width:100%;"><tr><th>Item Name</th><th>Total Issued</th><th>Total Returned</th><th>Net With JP</th><th>UOM</th></tr>');
-      for (var s in summaryList) {
-        final issued = s['issued'] as double;
-        final returned = s['returned'] as double;
-        final net = issued - returned;
-        html.writeln('<tr><td>${s['itemName']}</td><td>$issued</td><td>$returned</td><td>$net</td><td>${s['uom']}</td></tr>');
-      }
-      html
-        ..writeln('</table><br><h3>Detailed Material Records</h3>')
-        ..writeln('<table border="1" cellpadding="6" style="border-collapse:collapse;width:100%;"><tr><th>Date</th><th>Type</th><th>Item Name</th><th>Qty</th><th>UOM</th><th>Serial No</th><th>Status</th><th>Due Date</th><th>Remarks</th></tr>');
-      for (var t in list) {
-        final retStatus = t.isReturnable ? (t.isReturned ? 'Returned' : 'Pending Return') : 'Consumable';
-        html.writeln('<tr><td>${t.date}</td><td>${t.type}</td><td>${t.itemName}</td><td>${t.qty}</td><td>${t.uom}</td><td>${t.serialNo}</td><td>$retStatus</td><td>${t.returnDueDate}</td><td>${t.remarks}</td></tr>');
-      }
-      html.writeln('</table><br><button onclick="window.print()">Print / Save PDF</button></body></html>');
-      final file = File('${dir.path}/JP_Ledger_${safeJp}_$nowStr.html');
-      await file.writeAsString(html.toString());
-      if (mounted) {
-        showDialog(
-          context: context,
-          builder: (ctx) => AlertDialog(title: const Text('JP PDF Exported'), content: SelectableText(file.path), actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('OK'))]),
-        );
-      }
+      final file = await _generateProfessionalPdf(dir: dir, fileName: 'JP_Ledger_${safeJp}_$nowStr.pdf', reportTitle: title, reportSubtitle: sub, sections: sections);
+      _showExportSuccessDialog('JP PDF (.pdf) Exported', file.path);
     }
   }
 
@@ -3446,50 +3679,15 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                TextField(
-                  controller: qtyCtrl,
-                  autofocus: true,
-                  keyboardType: TextInputType.number,
-                  decoration: InputDecoration(labelText: 'Quantity (${tx.uom}) *', hintText: 'Enter quantity'),
-                ),
+                TextField(controller: qtyCtrl, autofocus: true, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: 'Quantity (${tx.uom}) *', hintText: 'Enter quantity')),
                 const SizedBox(height: 8),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text('Date: $txDate', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
-                    TextButton.icon(
-                      icon: const Icon(Icons.calendar_today, size: 14),
-                      label: const Text('Change Date'),
-                      onPressed: () async {
-                        final d = await showDatePicker(context: ctx, initialDate: DateTime.tryParse(txDate) ?? DateTime.now(), firstDate: DateTime(2020), lastDate: DateTime(2035));
-                        if (d != null) setDState(() => txDate = DateFormat('yyyy-MM-dd').format(d));
-                      },
-                    ),
-                  ],
-                ),
+                Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text('Date: ${_fmtPrettyDate(txDate)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)), TextButton.icon(icon: const Icon(Icons.calendar_today, size: 14), label: const Text('Change Date'), onPressed: () async { final d = await showDatePicker(context: ctx, initialDate: DateTime.tryParse(txDate) ?? DateTime.now(), firstDate: DateTime(2020), lastDate: DateTime(2035)); if (d != null) setDState(() => txDate = DateFormat('yyyy-MM-dd').format(d)); })]),
                 TextField(controller: srCtrl, decoration: const InputDecoration(labelText: 'Serial No (Optional)', hintText: 'Enter serial number')),
                 const SizedBox(height: 8),
                 TextField(controller: remCtrl, decoration: const InputDecoration(labelText: 'Remarks', hintText: 'Enter remarks')),
-                CheckboxListTile(
-                  title: const Text('Returnable Item', style: TextStyle(fontSize: 12)),
-                  value: isRet,
-                  onChanged: (v) => setDState(() => isRet = v ?? false),
-                ),
+                CheckboxListTile(title: const Text('Returnable Item', style: TextStyle(fontSize: 12)), value: isRet, onChanged: (v) => setDState(() => isRet = v ?? false)),
                 if (isRet)
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text('Due Date: $dueDate', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
-                      TextButton.icon(
-                        icon: const Icon(Icons.event, size: 14),
-                        label: const Text('Change Due Date'),
-                        onPressed: () async {
-                          final d = await showDatePicker(context: ctx, initialDate: DateTime.tryParse(dueDate) ?? DateTime.now(), firstDate: DateTime(2020), lastDate: DateTime(2035));
-                          if (d != null) setDState(() => dueDate = DateFormat('yyyy-MM-dd').format(d));
-                        },
-                      ),
-                    ],
-                  ),
+                  Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text('Due Date: ${_fmtPrettyDate(dueDate)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)), TextButton.icon(icon: const Icon(Icons.event, size: 14), label: const Text('Change Due Date'), onPressed: () async { final d = await showDatePicker(context: ctx, initialDate: DateTime.tryParse(dueDate) ?? DateTime.now(), firstDate: DateTime(2020), lastDate: DateTime(2035)); if (d != null) setDState(() => dueDate = DateFormat('yyyy-MM-dd').format(d)); })]),
               ],
             ),
           ),
@@ -3527,42 +3725,18 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
     if (!mounted) return;
     final confirm = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Delete Entry?'),
-        content: Text('Move "${tx.itemName} (${tx.qty} ${tx.uom})" to Recycle Bin?'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: Colors.red, foregroundColor: Colors.white),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
+      builder: (ctx) => AlertDialog(title: const Text('Delete Entry?'), content: Text('Move "${tx.itemName} (${_fmtQty(tx.qty)} ${tx.uom})" to Recycle Bin?'), actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')), ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: Colors.red, foregroundColor: Colors.white), onPressed: () => Navigator.pop(ctx, true), child: const Text('Delete'))]),
     );
     if (confirm != true) return;
-
     setState(() {
       transactions.removeWhere((t) => t.id == tx.id);
       deletedTxIds.add(tx.id);
-      recycleBin.insert(
-        0,
-        TrashItem(
-          id: tx.id,
-          type: 'TX',
-          title: '${tx.type}: ${tx.itemName} (${tx.qty} ${tx.uom})',
-          subtitle: 'JP: ${tx.jpName} | Date: ${tx.date}',
-          deletedAt: DateTime.now().toIso8601String(),
-          rawData: tx.toMap(),
-        ),
-      );
+      recycleBin.insert(0, TrashItem(id: tx.id, type: 'TX', title: '${tx.type}: ${tx.itemName} (${_fmtQty(tx.qty)} ${tx.uom})', subtitle: 'JP: ${tx.jpName} | Date: ${tx.date}', deletedAt: DateTime.now().toIso8601String(), rawData: tx.toMap()));
     });
     _saveData();
     _syncWithCloud(silent: true);
     onDone();
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Entry moved to Recycle Bin.')));
-    }
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Entry moved to Recycle Bin.')));
   }
 
   void _openExtendDueDateDialog(StoreTx tx, VoidCallback onDone) async {
@@ -3581,41 +3755,20 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('Item: ${tx.itemName} (${tx.qty} ${tx.uom})', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+              Text('Item: ${tx.itemName} (${_fmtQty(tx.qty)} ${tx.uom})', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
               Text('JP: ${tx.jpName}', style: const TextStyle(fontSize: 12)),
-              Text('Current Due Date: ${tx.returnDueDate}', style: const TextStyle(fontSize: 12, color: Colors.red)),
+              Text('Current Due Date: ${_fmtPrettyDate(tx.returnDueDate)}', style: const TextStyle(fontSize: 12, color: Colors.red)),
               const SizedBox(height: 10),
-              Text('New Due Date: ${DateFormat('yyyy-MM-dd').format(newDate)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Colors.teal)),
+              Text('New Due Date: ${DateFormat('dd-MMM-yyyy').format(newDate)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Colors.teal)),
               const SizedBox(height: 10),
               Wrap(
                 spacing: 6,
                 runSpacing: 6,
                 children: [
-                  OutlinedButton(
-                    onPressed: () => setDState(() => newDate = baseDate.add(const Duration(days: 7))),
-                    child: const Text('+1 Week (7 Days)', style: TextStyle(fontSize: 11)),
-                  ),
-                  OutlinedButton(
-                    onPressed: () => setDState(() => newDate = baseDate.add(const Duration(days: 14))),
-                    child: const Text('+2 Weeks (14 Days)', style: TextStyle(fontSize: 11)),
-                  ),
-                  OutlinedButton(
-                    onPressed: () => setDState(() => newDate = DateTime(baseDate.year, baseDate.month + 1, baseDate.day)),
-                    child: const Text('+1 Month', style: TextStyle(fontSize: 11)),
-                  ),
-                  ElevatedButton.icon(
-                    icon: const Icon(Icons.calendar_today, size: 14),
-                    label: const Text('Custom Date', style: TextStyle(fontSize: 11)),
-                    onPressed: () async {
-                      final d = await showDatePicker(
-                        context: ctx,
-                        initialDate: newDate,
-                        firstDate: DateTime.now(),
-                        lastDate: DateTime(2035),
-                      );
-                      if (d != null) setDState(() => newDate = d);
-                    },
-                  ),
+                  OutlinedButton(onPressed: () => setDState(() => newDate = baseDate.add(const Duration(days: 7))), child: const Text('+1 Week (7 Days)', style: TextStyle(fontSize: 11))),
+                  OutlinedButton(onPressed: () => setDState(() => newDate = baseDate.add(const Duration(days: 14))), child: const Text('+2 Weeks (14 Days)', style: TextStyle(fontSize: 11))),
+                  OutlinedButton(onPressed: () => setDState(() => newDate = DateTime(baseDate.year, baseDate.month + 1, baseDate.day)), child: const Text('+1 Month', style: TextStyle(fontSize: 11))),
+                  ElevatedButton.icon(icon: const Icon(Icons.calendar_today, size: 14), label: const Text('Custom Date', style: TextStyle(fontSize: 11)), onPressed: () async { final d = await showDatePicker(context: ctx, initialDate: newDate, firstDate: DateTime.now(), lastDate: DateTime(2035)); if (d != null) setDState(() => newDate = d); }),
                 ],
               ),
             ],
@@ -3633,7 +3786,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                 _syncWithCloud(silent: true);
                 Navigator.pop(ctx);
                 onDone();
-                ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Return Due Date extended to ${tx.returnDueDate}!')));
+                ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Return Due Date extended to ${_fmtPrettyDate(tx.returnDueDate)}!')));
               },
               child: const Text('Save Due Date'),
             ),
@@ -3648,20 +3801,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
     setState(() {
       tx.isReturned = true;
       tx.updatedAt = DateTime.now().toIso8601String();
-      transactions.add(StoreTx(
-        id: const Uuid().v4(),
-        type: 'RETURN',
-        itemId: tx.itemId,
-        itemName: tx.itemName,
-        category: tx.category,
-        uom: tx.uom,
-        qty: tx.qty,
-        date: DateFormat('yyyy-MM-dd').format(DateTime.now()),
-        jpName: tx.jpName,
-        serialNo: tx.serialNo,
-        remarks: 'Returned from site',
-        updatedAt: DateTime.now().toIso8601String(),
-      ));
+      transactions.add(StoreTx(id: const Uuid().v4(), type: 'RETURN', itemId: tx.itemId, itemName: tx.itemName, category: tx.category, uom: tx.uom, qty: tx.qty, date: DateFormat('yyyy-MM-dd').format(DateTime.now()), jpName: tx.jpName, serialNo: tx.serialNo, remarks: 'Returned from site', updatedAt: DateTime.now().toIso8601String()));
     });
     _saveData();
     _syncWithCloud(silent: true);
@@ -3695,29 +3835,18 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                   decoration: BoxDecoration(
                     color: isOverdue ? Colors.red.shade50 : (touchedId == t.id ? const Color(0xFFFEF3C7) : Colors.white),
                     borderRadius: BorderRadius.circular(8),
-                    border: Border.all(
-                      color: isOverdue ? Colors.red : (touchedId == t.id ? const Color(0xFFF25F22) : Colors.black12),
-                      width: isOverdue || (touchedId == t.id) ? 2.0 : 1.0,
-                    ),
+                    border: Border.all(color: isOverdue ? Colors.red : (touchedId == t.id ? const Color(0xFFF25F22) : Colors.black12), width: isOverdue || (touchedId == t.id) ? 2.0 : 1.0),
                   ),
                   child: ListTile(
                     onTap: () => _toggleTouch(t.id),
-                    title: Text('${t.itemName} (${t.qty} ${t.uom})${t.serialNo.isNotEmpty ? " [Sr: ${t.serialNo}]" : ""}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                    subtitle: Text('JP: ${t.jpName} | Due: ${t.returnDueDate}${t.hasAlarm ? " | Alarm Set" : ""}'),
+                    title: Text('${t.itemName} (${_fmtQty(t.qty)} ${t.uom})${t.serialNo.isNotEmpty ? " [Sr: ${t.serialNo}]" : ""}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                    subtitle: Text('JP: ${t.jpName} | Due: ${_fmtPrettyDate(t.returnDueDate)}${t.hasAlarm ? " | Alarm Set" : ""}'),
                     trailing: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        OutlinedButton.icon(
-                          icon: const Icon(Icons.event_repeat, size: 14),
-                          label: const Text('Extend', style: TextStyle(fontSize: 11)),
-                          onPressed: () => _openExtendDueDateDialog(t, () => setState(() {})),
-                        ),
+                        OutlinedButton.icon(icon: const Icon(Icons.event_repeat, size: 14), label: const Text('Extend', style: TextStyle(fontSize: 11)), onPressed: () => _openExtendDueDateDialog(t, () => setState(() {}))),
                         const SizedBox(width: 6),
-                        ElevatedButton(
-                          style: ElevatedButton.styleFrom(backgroundColor: isOverdue ? Colors.red : Colors.teal),
-                          onPressed: () => _markItemReturned(t, () => setState(() {})),
-                          child: const Text('Return', style: TextStyle(color: Colors.white, fontSize: 11)),
-                        ),
+                        ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: isOverdue ? Colors.red : Colors.teal), onPressed: () => _markItemReturned(t, () => setState(() {})), child: const Text('Return', style: TextStyle(color: Colors.white, fontSize: 11))),
                       ],
                     ),
                   ),
@@ -3728,7 +3857,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
   }
 
 // =====================================================================
-// JP PORTAL (ROUTINE ITEMS + EDIT + DELETE REQUEST), MANAGEMENT & SETTINGS
+// JP PORTAL, MANAGEMENT & SETTINGS
 // =====================================================================
 
   Widget _buildJpPortalScreen() {
@@ -3738,25 +3867,13 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
     return DefaultTabController(
       length: 2,
       child: Scaffold(
-        floatingActionButton: FloatingActionButton.extended(
-          backgroundColor: const Color(0xFFF25F22),
-          icon: const Icon(Icons.add, color: Colors.white),
-          label: const Text('Create Material Request', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-          onPressed: () => _openJpCreateOrEditRequestDialog(),
-        ),
+        floatingActionButton: FloatingActionButton.extended(backgroundColor: const Color(0xFFF25F22), icon: const Icon(Icons.add, color: Colors.white), label: const Text('Create Material Request', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)), onPressed: () => _openJpCreateOrEditRequestDialog()),
         body: Column(
           children: [
             const Material(
               color: Colors.white,
               elevation: 1,
-              child: TabBar(
-                labelColor: Color(0xFF0B2545),
-                indicatorColor: Color(0xFFF25F22),
-                tabs: [
-                  Tab(icon: Icon(Icons.assignment, size: 18), text: 'My Material Requests'),
-                  Tab(icon: Icon(Icons.inventory, size: 18), text: 'Issued Material Ledger'),
-                ],
-              ),
+              child: TabBar(labelColor: Color(0xFF0B2545), indicatorColor: Color(0xFFF25F22), tabs: [Tab(icon: Icon(Icons.assignment, size: 18), text: 'My Material Requests'), Tab(icon: Icon(Icons.inventory, size: 18), text: 'Issued Material Ledger')]),
             ),
             Expanded(
               child: TabBarView(
@@ -3777,40 +3894,19 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                               decoration: _cardTouchStyle(req.id),
                               child: ExpansionTile(
                                 onExpansionChanged: (_) => _toggleTouch(req.id),
-                                title: Row(
-                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                  children: [
-                                    Expanded(child: Text('Req #: ${req.reqNo}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13))),
-                                    Chip(label: Text(req.status, style: TextStyle(color: stColor, fontSize: 10, fontWeight: FontWeight.bold)), backgroundColor: stColor.withOpacity(0.12)),
-                                  ],
-                                ),
-                                subtitle: Text('Date: ${req.requestDate} | Needed By: ${req.requiredByDate}\nItems: ${req.items.length}', style: const TextStyle(fontSize: 11)),
+                                title: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Expanded(child: Text('Req #: ${req.reqNo}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13))), Chip(label: Text(req.status, style: TextStyle(color: stColor, fontSize: 10, fontWeight: FontWeight.bold)), backgroundColor: stColor.withOpacity(0.12))]),
+                                subtitle: Text('Date: ${_fmtPrettyDate(req.requestDate)} | Needed By: ${_fmtPrettyDate(req.requiredByDate)}\nItems: ${req.items.length}', style: const TextStyle(fontSize: 11)),
                                 children: [
-                                  ...req.items.map((i) => ListTile(
-                                        dense: true,
-                                        title: Text('${i.itemName} - Req: ${i.reqQty} ${i.uom}'),
-                                        subtitle: Text('Issued: ${i.issuedQty} ${i.uom}${i.itemRemarks.isNotEmpty ? " | Note: ${i.itemRemarks}" : ""}'),
-                                      )),
+                                  ...req.items.map((i) => ListTile(dense: true, title: Text('${i.itemName} - Req: ${_fmtQty(i.reqQty)} ${i.uom}'), subtitle: Text('Issued: ${_fmtQty(i.issuedQty)} ${i.uom}${i.itemRemarks.isNotEmpty ? " | Note: ${i.itemRemarks}" : ""}'))),
                                   if (canEdit || canDelete)
                                     Padding(
                                       padding: const EdgeInsets.all(8.0),
                                       child: Row(
                                         mainAxisAlignment: MainAxisAlignment.end,
                                         children: [
-                                          if (canDelete)
-                                            OutlinedButton.icon(
-                                              style: OutlinedButton.styleFrom(foregroundColor: Colors.red),
-                                              icon: const Icon(Icons.delete, size: 14),
-                                              label: const Text('Delete Request', style: TextStyle(fontSize: 11)),
-                                              onPressed: () => _deleteJpOwnRequest(req),
-                                            ),
+                                          if (canDelete) OutlinedButton.icon(style: OutlinedButton.styleFrom(foregroundColor: Colors.red), icon: const Icon(Icons.delete, size: 14), label: const Text('Delete Request', style: TextStyle(fontSize: 11)), onPressed: () => _deleteJpOwnRequest(req)),
                                           if (canDelete && canEdit) const SizedBox(width: 8),
-                                          if (canEdit)
-                                            ElevatedButton.icon(
-                                              icon: const Icon(Icons.edit, size: 14),
-                                              label: const Text('Edit Qty / Items', style: TextStyle(fontSize: 11)),
-                                              onPressed: () => _openJpCreateOrEditRequestDialog(existingReq: req),
-                                            ),
+                                          if (canEdit) ElevatedButton.icon(icon: const Icon(Icons.edit, size: 14), label: const Text('Edit Qty / Items', style: TextStyle(fontSize: 11)), onPressed: () => _openJpCreateOrEditRequestDialog(existingReq: req)),
                                         ],
                                       ),
                                     ),
@@ -3828,8 +3924,8 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                             final t = myTx[myTx.length - 1 - idx];
                             return Card(
                               child: ListTile(
-                                title: Text('${t.itemName} - ${t.qty} ${t.uom}${t.serialNo.isNotEmpty ? " (Sr: ${t.serialNo})" : ""}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                                subtitle: Text('Date: ${t.date} | Type: ${t.type}${t.isReturnable ? (t.isReturned ? " | Returned" : " | Return Due: ${t.returnDueDate}") : ""}'),
+                                title: Text('${t.itemName} - ${_fmtQty(t.qty)} ${t.uom}${t.serialNo.isNotEmpty ? " (Sr: ${t.serialNo})" : ""}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                                subtitle: Text('Date: ${_fmtPrettyDate(t.date)} | Type: ${t.type}${t.isReturnable ? (t.isReturned ? " | Returned" : " | Return Due: ${_fmtPrettyDate(t.returnDueDate)}") : ""}'),
                               ),
                             );
                           },
@@ -3846,41 +3942,17 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
   Future<void> _deleteJpOwnRequest(JpRequisition req) async {
     final confirm = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Delete Request?'),
-        content: Text('Delete request "${req.reqNo}" (${req.requestDate})? It will also be removed from Store & Cloud.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: Colors.red, foregroundColor: Colors.white),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
+      builder: (ctx) => AlertDialog(title: const Text('Delete Request?'), content: Text('Delete request "${req.reqNo}" (${_fmtPrettyDate(req.requestDate)})? It will also be removed from Store & Cloud.'), actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')), ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: Colors.red, foregroundColor: Colors.white), onPressed: () => Navigator.pop(ctx, true), child: const Text('Delete'))]),
     );
     if (confirm != true) return;
-
     setState(() {
       jpRequisitions.removeWhere((r) => r.id == req.id);
       if (!deletedJpReqIds.contains(req.id)) deletedJpReqIds.add(req.id);
-      recycleBin.insert(
-        0,
-        TrashItem(
-          id: req.id,
-          type: 'JP_REQUISITION',
-          title: 'JP Request: ${req.reqNo} (${req.jpName})',
-          subtitle: 'Deleted by JP | Date: ${req.requestDate}',
-          deletedAt: DateTime.now().toIso8601String(),
-          rawData: req.toMap(),
-        ),
-      );
+      recycleBin.insert(0, TrashItem(id: req.id, type: 'JP_REQUISITION', title: 'JP Request: ${req.reqNo} (${req.jpName})', subtitle: 'Deleted by JP | Date: ${req.requestDate}', deletedAt: DateTime.now().toIso8601String(), rawData: req.toMap()));
     });
     await _saveData();
     await _syncWithCloud(silent: false);
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Request deleted and synced with Cloud!')));
-    }
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Request deleted and synced with Cloud!')));
   }
 
   void _openJpCreateOrEditRequestDialog({JpRequisition? existingReq}) {
@@ -3928,26 +4000,8 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
               appBar: AppBar(
                 backgroundColor: const Color(0xFF0B2545),
                 foregroundColor: Colors.white,
-                title: Text(
-                  isEdit ? 'Edit Request (${existingReq.reqNo})' : 'New Material Request',
-                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
-                ),
-                actions: [
-                  Center(
-                    child: Container(
-                      margin: const EdgeInsets.only(right: 12),
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFF25F22),
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                      child: Text(
-                        'Selected: $selectedCount Items',
-                        style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold),
-                      ),
-                    ),
-                  ),
-                ],
+                title: Text(isEdit ? 'Edit Request (${existingReq.reqNo})' : 'New Material Request', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                actions: [Center(child: Container(margin: const EdgeInsets.only(right: 12), padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5), decoration: BoxDecoration(color: const Color(0xFFF25F22), borderRadius: BorderRadius.circular(16)), child: Text('Selected: $selectedCount Items', style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold))))],
               ),
               body: SafeArea(
                 child: Column(
@@ -3959,24 +4013,11 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              Text('Request Date: $reqDate', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
-                              TextButton.icon(
-                                icon: const Icon(Icons.calendar_today, size: 14),
-                                label: Text('Needed By: $needDate', style: const TextStyle(fontSize: 12)),
-                                onPressed: () async {
-                                  final d = await showDatePicker(context: context, initialDate: DateTime.now().add(const Duration(days: 2)), firstDate: DateTime.now(), lastDate: DateTime(2035));
-                                  if (d != null) setDState(() => needDate = DateFormat('yyyy-MM-dd').format(d));
-                                },
-                              ),
+                              Text('Request Date: ${_fmtPrettyDate(reqDate)}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                              TextButton.icon(icon: const Icon(Icons.calendar_today, size: 14), label: Text('Needed By: ${_fmtPrettyDate(needDate)}', style: const TextStyle(fontSize: 12)), onPressed: () async { final d = await showDatePicker(context: context, initialDate: DateTime.now().add(const Duration(days: 2)), firstDate: DateTime.now(), lastDate: DateTime(2035)); if (d != null) setDState(() => needDate = DateFormat('yyyy-MM-dd').format(d)); }),
                             ],
                           ),
-                          TextField(
-                            decoration: const InputDecoration(
-                              prefixIcon: Icon(Icons.search, size: 18),
-                              hintText: 'Search material by any part of name or category...',
-                            ),
-                            onChanged: (v) => setDState(() => qSearch = v),
-                          ),
+                          TextField(decoration: const InputDecoration(prefixIcon: Icon(Icons.search, size: 18), hintText: 'Search material by any part of name or category...'), onChanged: (v) => setDState(() => qSearch = v)),
                         ],
                       ),
                     ),
@@ -3998,11 +4039,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                                 return Container(
                                   margin: const EdgeInsets.only(bottom: 6),
                                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                                  decoration: BoxDecoration(
-                                    color: isChecked ? const Color(0xFFFFF7ED) : (isRoutine ? const Color(0xFFF0F9FF) : Colors.white),
-                                    borderRadius: BorderRadius.circular(8),
-                                    border: Border.all(color: isChecked ? const Color(0xFFF25F22) : Colors.black12),
-                                  ),
+                                  decoration: BoxDecoration(color: isChecked ? const Color(0xFFFFF7ED) : (isRoutine ? const Color(0xFFF0F9FF) : Colors.white), borderRadius: BorderRadius.circular(8), border: Border.all(color: isChecked ? const Color(0xFFF25F22) : Colors.black12)),
                                   child: Column(
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
@@ -4010,35 +4047,16 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                                         onTap: alreadyIssued > 0 ? null : () => setDState(() => chk[item.id] = !isChecked),
                                         child: Row(
                                           children: [
-                                            Checkbox(
-                                              value: isChecked,
-                                              onChanged: alreadyIssued > 0
-                                                  ? null
-                                                  : (v) => setDState(() => chk[item.id] = v ?? false),
-                                            ),
+                                            Checkbox(value: isChecked, onChanged: alreadyIssued > 0 ? null : (v) => setDState(() => chk[item.id] = v ?? false)),
                                             Expanded(
                                               child: Column(
                                                 crossAxisAlignment: CrossAxisAlignment.start,
                                                 children: [
-                                                  Row(
-                                                    children: [
-                                                      if (isRoutine)
-                                                        Container(
-                                                          margin: const EdgeInsets.only(right: 5),
-                                                          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                                                          decoration: BoxDecoration(color: const Color(0xFF0B2545), borderRadius: BorderRadius.circular(4)),
-                                                          child: const Text('ROUTINE', style: TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold)),
-                                                        ),
-                                                      Expanded(
-                                                        child: Text(
-                                                          '${item.name} (${item.category})',
-                                                          style: TextStyle(fontWeight: isChecked || isRoutine ? FontWeight.bold : FontWeight.w500, fontSize: 13),
-                                                        ),
-                                                      ),
-                                                    ],
-                                                  ),
-                                                  if (alreadyIssued > 0)
-                                                    Text('Already Issued: $alreadyIssued $selectedUom', style: const TextStyle(fontSize: 11, color: Colors.green, fontWeight: FontWeight.bold)),
+                                                  Row(children: [
+                                                    if (isRoutine) Container(margin: const EdgeInsets.only(right: 5), padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1), decoration: BoxDecoration(color: const Color(0xFF0B2545), borderRadius: BorderRadius.circular(4)), child: const Text('ROUTINE', style: TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold))),
+                                                    Expanded(child: Text('${item.name} (${item.category})', style: TextStyle(fontWeight: isChecked || isRoutine ? FontWeight.bold : FontWeight.w500, fontSize: 13))),
+                                                  ]),
+                                                  if (alreadyIssued > 0) Text('Already Issued: ${_fmtQty(alreadyIssued)} $selectedUom', style: const TextStyle(fontSize: 11, color: Colors.green, fontWeight: FontWeight.bold)),
                                                 ],
                                               ),
                                             ),
@@ -4054,63 +4072,17 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                                             child: Row(
                                               children: [
                                                 const Text('Qty: ', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF0B2545))),
-                                                IconButton(
-                                                  constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-                                                  padding: EdgeInsets.zero,
-                                                  icon: const Icon(Icons.remove_circle, size: 22, color: Colors.red),
-                                                  onPressed: () {
-                                                    double q = double.tryParse(ctrl.text) ?? 1;
-                                                    double minAllowed = alreadyIssued > 0 ? alreadyIssued : 1;
-                                                    if (q > minAllowed) {
-                                                      ctrl.text = (q - 1).toStringAsFixed(0);
-                                                      setDState(() {});
-                                                    }
-                                                  },
-                                                ),
-                                                SizedBox(
-                                                  width: 78,
-                                                  child: TextField(
-                                                    controller: ctrl,
-                                                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                                                    textAlign: TextAlign.center,
-                                                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
-                                                    decoration: const InputDecoration(
-                                                      isDense: true,
-                                                      contentPadding: EdgeInsets.symmetric(horizontal: 6, vertical: 8),
-                                                    ),
-                                                  ),
-                                                ),
-                                                IconButton(
-                                                  constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-                                                  padding: EdgeInsets.zero,
-                                                  icon: const Icon(Icons.add_circle, size: 22, color: Colors.green),
-                                                  onPressed: () {
-                                                    double q = double.tryParse(ctrl.text) ?? 0;
-                                                    ctrl.text = (q + 1).toStringAsFixed(0);
-                                                    setDState(() {});
-                                                  },
-                                                ),
+                                                IconButton(constraints: const BoxConstraints(minWidth: 36, minHeight: 36), padding: EdgeInsets.zero, icon: const Icon(Icons.remove_circle, size: 22, color: Colors.red), onPressed: () { double q = double.tryParse(ctrl.text) ?? 1; double minAllowed = alreadyIssued > 0 ? alreadyIssued : 1; if (q > minAllowed) { ctrl.text = (q - 1).toStringAsFixed(0); setDState(() {}); } }),
+                                                SizedBox(width: 78, child: TextField(controller: ctrl, keyboardType: const TextInputType.numberWithOptions(decimal: true), textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14), decoration: const InputDecoration(isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 6, vertical: 8)))),
+                                                IconButton(constraints: const BoxConstraints(minWidth: 36, minHeight: 36), padding: EdgeInsets.zero, icon: const Icon(Icons.add_circle, size: 22, color: Colors.green), onPressed: () { double q = double.tryParse(ctrl.text) ?? 0; ctrl.text = (q + 1).toStringAsFixed(0); setDState(() {}); }),
                                                 const SizedBox(width: 8),
-                                                DropdownButton<String>(
-                                                  value: commonUoms.contains(selectedUom) ? selectedUom : commonUoms.first,
-                                                  items: commonUoms.map((u) => DropdownMenuItem(value: u, child: Text(u, style: const TextStyle(fontSize: 12)))).toList(),
-                                                  onChanged: (v) => setDState(() => uomMap[item.id] = v!),
-                                                ),
+                                                DropdownButton<String>(value: commonUoms.contains(selectedUom) ? selectedUom : commonUoms.first, items: commonUoms.map((u) => DropdownMenuItem(value: u, child: Text(u, style: const TextStyle(fontSize: 12)))).toList(), onChanged: (v) => setDState(() => uomMap[item.id] = v!)),
                                               ],
                                             ),
                                           ),
                                         ),
                                         const SizedBox(height: 6),
-                                        TextField(
-                                          controller: remCtrl,
-                                          style: const TextStyle(fontSize: 12),
-                                          decoration: const InputDecoration(
-                                            isDense: true,
-                                            labelText: 'Item Note / Reason (Optional)',
-                                            hintText: 'Enter item note',
-                                            contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                                          ),
-                                        ),
+                                        TextField(controller: remCtrl, style: const TextStyle(fontSize: 12), decoration: const InputDecoration(isDense: true, labelText: 'Item Note / Reason (Optional)', hintText: 'Enter item note', contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8))),
                                       ],
                                     ],
                                   ),
@@ -4120,18 +4092,11 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                     ),
                     Container(
                       padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        border: const Border(top: BorderSide(color: Colors.black12)),
-                        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.06), blurRadius: 4, offset: const Offset(0, -2))],
-                      ),
+                      decoration: BoxDecoration(color: Colors.white, border: const Border(top: BorderSide(color: Colors.black12)), boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.06), blurRadius: 4, offset: const Offset(0, -2))]),
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text(
-                            'Total Selected: $selectedCount Item(s)',
-                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF0B2545)),
-                          ),
+                          Text('Total Selected: $selectedCount Item(s)', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF0B2545))),
                           Row(
                             children: [
                               TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
@@ -4145,16 +4110,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                                       double q = double.tryParse(qCtrls[item.id]?.text ?? '0') ?? 0;
                                       double issued = issuedMap[item.id] ?? 0.0;
                                       if (q < issued) q = issued;
-                                      if (q > 0) {
-                                        lines.add(JpReqLine(
-                                          itemId: item.id,
-                                          itemName: item.name,
-                                          uom: uomMap[item.id] ?? item.uom,
-                                          reqQty: q,
-                                          issuedQty: issued,
-                                          itemRemarks: remCtrls[item.id]?.text.trim() ?? '',
-                                        ));
-                                      }
+                                      if (q > 0) lines.add(JpReqLine(itemId: item.id, itemName: item.name, uom: uomMap[item.id] ?? item.uom, reqQty: q, issuedQty: issued, itemRemarks: remCtrls[item.id]?.text.trim() ?? ''));
                                     }
                                   }
                                   if (lines.isEmpty) {
@@ -4172,15 +4128,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                                       existingReq.status = allFull ? 'Issued' : (anyIssued ? 'Partial' : 'Pending');
                                       existingReq.updatedAt = DateTime.now().toIso8601String();
                                     } else {
-                                      jpRequisitions.add(JpRequisition(
-                                        id: const Uuid().v4(),
-                                        reqNo: 'JPREQ-${DateFormat('yyMMdd').format(DateTime.now())}-${jpRequisitions.length + 1}',
-                                        jpName: _loggedJpName,
-                                        requestDate: reqDate,
-                                        requiredByDate: needDate,
-                                        items: lines,
-                                        updatedAt: DateTime.now().toIso8601String(),
-                                      ));
+                                      jpRequisitions.add(JpRequisition(id: const Uuid().v4(), reqNo: 'JPREQ-${DateFormat('yyMMdd').format(DateTime.now())}-${jpRequisitions.length + 1}', jpName: _loggedJpName, requestDate: reqDate, requiredByDate: needDate, items: lines, updatedAt: DateTime.now().toIso8601String()));
                                     }
                                   });
                                   _saveData();
@@ -4211,11 +4159,9 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
         foregroundColor: Colors.white,
         title: const Text('Management Audit (Requested vs Issued)', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
         actions: [
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 10),
-            child: _buildCloudStatusBadge(darkBg: true),
-          ),
-          IconButton(icon: const Icon(Icons.file_download), tooltip: 'Export Report', onPressed: () => _exportManagementAuditDoc()),
+          Padding(padding: const EdgeInsets.symmetric(vertical: 10), child: _buildCloudStatusBadge(darkBg: true)),
+          IconButton(icon: const Icon(Icons.table_chart), tooltip: 'Export Excel (.xlsx)', onPressed: () => _exportManagementAuditDoc(isPdf: false)),
+          IconButton(icon: const Icon(Icons.picture_as_pdf), tooltip: 'Export PDF (.pdf)', onPressed: () => _exportManagementAuditDoc(isPdf: true)),
         ],
       ),
       body: jpRequisitions.isEmpty
@@ -4229,15 +4175,10 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                   margin: const EdgeInsets.only(bottom: 8),
                   child: ExpansionTile(
                     title: Text('${req.jpName} (Req: ${req.reqNo})', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                    subtitle: Text('Requested Date: ${req.requestDate} | Needed By: ${req.requiredByDate}\nStatus: ${req.status}'),
+                    subtitle: Text('Requested Date: ${_fmtPrettyDate(req.requestDate)} | Needed By: ${_fmtPrettyDate(req.requiredByDate)}\nStatus: ${req.status}'),
                     children: req.items.map((line) {
                       double pending = (line.reqQty - line.issuedQty).clamp(0.0, double.infinity);
-                      return ListTile(
-                        dense: true,
-                        title: Text(line.itemName, style: const TextStyle(fontWeight: FontWeight.bold)),
-                        subtitle: Text('Requested: ${line.reqQty} ${line.uom} | Issued: ${line.issuedQty} ${line.uom}'),
-                        trailing: Text('Pending: $pending', style: TextStyle(color: pending > 0 ? Colors.red : Colors.green, fontWeight: FontWeight.bold)),
-                      );
+                      return ListTile(dense: true, title: Text(line.itemName, style: const TextStyle(fontWeight: FontWeight.bold)), subtitle: Text('Requested: ${_fmtQty(line.reqQty)} ${line.uom} | Issued: ${_fmtQty(line.issuedQty)} ${line.uom}'), trailing: Text('Pending: ${_fmtQty(pending)}', style: TextStyle(color: pending > 0 ? Colors.red : Colors.green, fontWeight: FontWeight.bold)));
                     }).toList(),
                   ),
                 );
@@ -4246,22 +4187,26 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
     );
   }
 
-  Future<void> _exportManagementAuditDoc() async {
+  Future<void> _exportManagementAuditDoc({bool isPdf = false}) async {
     final dir = await _promptFolderSelection();
     if (dir == null) return;
-    final StringBuffer csv = StringBuffer()
-      ..writeln('\uFEFFSAARI STORE - MANAGEMENT AUDIT (REQUESTED VS ISSUED)')
-      ..writeln('JP Name,Req No,Date,Needed By,Item,Requested Qty,Issued Qty,Pending Qty,UOM,Status');
+    final nowStr = DateFormat('yyyyMMdd_HHmm').format(DateTime.now());
+    final List<List<String>> rows = [];
+    int sr = 1;
     for (var r in jpRequisitions) {
       for (var l in r.items) {
         double pend = (l.reqQty - l.issuedQty).clamp(0.0, double.infinity);
-        csv.writeln('"${r.jpName}","${r.reqNo}","${r.requestDate}","${r.requiredByDate}","${l.itemName}",${l.reqQty},${l.issuedQty},$pend,"${l.uom}","${r.status}"');
+        rows.add(['${sr++}', r.jpName, r.reqNo, _fmtPrettyDate(r.requestDate), _fmtPrettyDate(r.requiredByDate), l.itemName.toUpperCase(), '${_fmtQty(l.reqQty)} ${l.uom}', '${_fmtQty(l.issuedQty)} ${l.uom}', '${_fmtQty(pend)} ${l.uom}', r.status]);
       }
     }
-    final file = File('${dir.path}/Management_Audit_${DateFormat('yyyyMMdd_HHmm').format(DateTime.now())}.csv');
-    await file.writeAsString(csv.toString());
-    if (mounted) {
-      showDialog(context: context, builder: (ctx) => AlertDialog(title: const Text('Report Exported'), content: SelectableText(file.path), actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('OK'))]));
+    final sec = _ExportSection(title: '', headers: const ['Sr. No.', 'JP Name', 'Req No', 'Request Date', 'Needed By', 'Item Name', 'Requested Qty', 'Issued Qty', 'Pending Qty', 'Status'], rows: rows, colWidths: const [8, 22, 18, 15, 15, 36, 14, 14, 14, 13], leftAlignCols: const {1, 5});
+    final sub = 'Generated: ${DateFormat('dd-MMM-yyyy hh:mm a').format(DateTime.now())}   |   Total JP Requisitions: ${jpRequisitions.length}';
+    if (!isPdf) {
+      final file = await _generateProfessionalExcel(dir: dir, fileName: 'Management_Audit_$nowStr.xlsx', sheetName: 'Management Audit', reportTitle: 'SAARI GENERAL STORE - MANAGEMENT AUDIT (REQUESTED VS ISSUED)', reportSubtitle: sub, sections: [sec]);
+      _showExportSuccessDialog('Excel (.xlsx) Exported', file.path);
+    } else {
+      final file = await _generateProfessionalPdf(dir: dir, fileName: 'Management_Audit_$nowStr.pdf', reportTitle: 'SAARI GENERAL STORE - MANAGEMENT AUDIT (REQUESTED VS ISSUED)', reportSubtitle: sub, sections: [sec]);
+      _showExportSuccessDialog('PDF (.pdf) Exported', file.path);
     }
   }
 
@@ -4319,16 +4264,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                                 },
                                 child: const Text('Restore', style: TextStyle(color: Colors.white, fontSize: 11)),
                               ),
-                              IconButton(
-                                icon: const Icon(Icons.delete_forever, color: Colors.red),
-                                tooltip: 'Delete Permanently',
-                                onPressed: () {
-                                  setState(() => recycleBin.removeWhere((t) => t.id == item.id));
-                                  _saveData();
-                                  setTrashState(() {});
-                                  onChanged?.call();
-                                },
-                              ),
+                              IconButton(icon: const Icon(Icons.delete_forever, color: Colors.red), tooltip: 'Delete Permanently', onPressed: () { setState(() => recycleBin.removeWhere((t) => t.id == item.id)); _saveData(); setTrashState(() {}); onChanged?.call(); }),
                             ],
                           ),
                         ),
@@ -4343,9 +4279,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
 
   @override
   Widget build(BuildContext context) {
-    if (_activeRole == 'NONE') {
-      return _buildGatewayScreen();
-    }
+    if (_activeRole == 'NONE') return _buildGatewayScreen();
 
     if (_activeRole == 'JP') {
       return Scaffold(
@@ -4354,11 +4288,20 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
           foregroundColor: Colors.white,
           title: Text('Site Portal - $_loggedJpName', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
           actions: [
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 10),
-              child: _buildCloudStatusBadge(darkBg: true),
+            Padding(padding: const EdgeInsets.symmetric(vertical: 10), child: _buildCloudStatusBadge(darkBg: true)),
+            IconButton(
+              icon: const Icon(Icons.logout),
+              tooltip: 'Logout',
+              onPressed: () {
+                setState(() {
+                  _activeRole = 'NONE';
+                  _loggedJpName = '';
+                  _rememberedJpName = '';
+                  _rememberedJpUsername = '';
+                });
+                _saveData();
+              },
             ),
-            IconButton(icon: const Icon(Icons.logout), tooltip: 'Logout', onPressed: () => setState(() => _activeRole = 'NONE')),
           ],
         ),
         body: _buildJpPortalScreen(),
@@ -4368,12 +4311,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
     if (_activeRole == 'MANAGEMENT') {
       return Scaffold(
         body: _buildManagementPortalScreen(),
-        floatingActionButton: FloatingActionButton.extended(
-          backgroundColor: const Color(0xFF0B2545),
-          icon: const Icon(Icons.logout, color: Colors.white),
-          label: const Text('Exit / Logout', style: TextStyle(color: Colors.white)),
-          onPressed: () => setState(() => _activeRole = 'NONE'),
-        ),
+        floatingActionButton: FloatingActionButton.extended(backgroundColor: const Color(0xFF0B2545), icon: const Icon(Icons.logout, color: Colors.white), label: const Text('Exit / Logout', style: TextStyle(color: Colors.white)), onPressed: () => setState(() => _activeRole = 'NONE')),
       );
     }
 
@@ -4383,10 +4321,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
         foregroundColor: Colors.white,
         title: const Text('SAARI STORE (ADMIN)', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
         actions: [
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 10),
-            child: _buildCloudStatusBadge(darkBg: true),
-          ),
+          Padding(padding: const EdgeInsets.symmetric(vertical: 10), child: _buildCloudStatusBadge(darkBg: true)),
           IconButton(icon: const Icon(Icons.restore_from_trash), tooltip: 'Recycle Bin', onPressed: () => _openRecycleBinScreen()),
           IconButton(icon: const Icon(Icons.cloud_sync), tooltip: 'Sync Cloud', onPressed: () => _syncWithCloud(silent: false)),
           IconButton(icon: const Icon(Icons.logout), tooltip: 'Logout / Lock', onPressed: () => setState(() => _activeRole = 'NONE')),
@@ -4423,10 +4358,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
     if (_navIndex == 5) {
       return DefaultTabController(
         length: 2,
-        child: Scaffold(
-          appBar: const TabBar(labelColor: Color(0xFF0B2545), tabs: [Tab(text: 'Catalog'), Tab(text: 'Stock Balance')]),
-          body: TabBarView(children: [_buildCatalogScreen(), _buildStockBalanceScreen()]),
-        ),
+        child: Scaffold(appBar: const TabBar(labelColor: Color(0xFF0B2545), tabs: [Tab(text: 'Catalog'), Tab(text: 'Stock Balance')]), body: TabBarView(children: [_buildCatalogScreen(), _buildStockBalanceScreen()])),
       );
     }
     return _buildSettingsScreen();
@@ -4436,20 +4368,15 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
     final now = DateTime.now();
     final overdue = transactions.where((t) => t.isReturnable && !t.isReturned && t.type == 'ISSUE' && (DateTime.tryParse(t.returnDueDate)?.isBefore(now) ?? false)).toList();
     final pendingJpCount = jpRequisitions.where((q) => q.status == 'Pending').length;
+    final pendingOutCount = _getPendingSentOutItems().length;
 
     return ListView(
       padding: const EdgeInsets.all(12),
       children: [
         if (pendingJpCount > 0)
-          Card(
-            color: Colors.orange.shade100,
-            child: ListTile(
-              leading: const Icon(Icons.notifications_active, color: Colors.deepOrange),
-              title: Text('$pendingJpCount New Site Requisition(s) Pending Review!', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-              subtitle: const Text('Tap "JP Requests" tab to review and issue material.'),
-              onTap: () => setState(() => _navIndex = 1),
-            ),
-          ),
+          Card(color: Colors.orange.shade100, child: ListTile(leading: const Icon(Icons.notifications_active, color: Colors.deepOrange), title: Text('$pendingJpCount New Site Requisition(s) Pending Review!', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)), subtitle: const Text('Tap "JP Requests" tab to review and issue material.'), onTap: () => setState(() => _navIndex = 1))),
+        if (pendingOutCount > 0)
+          Card(color: Colors.teal.shade50, child: ListTile(leading: const Icon(Icons.build_circle, color: Colors.teal), title: Text('$pendingOutCount Machine/Tool(s) Sent Out - Pending Return', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)), subtitle: const Text('Tap "Central Req" tab to track or request their return.'), onTap: () => setState(() => _navIndex = 2))),
         if (overdue.isNotEmpty)
           Card(
             color: Colors.red.shade50,
@@ -4457,17 +4384,11 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
               padding: const EdgeInsets.all(10),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text('${overdue.length} Returnable Items OVERDUE!', style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.red, fontSize: 12)),
-                ...overdue.take(3).map((t) => Text('• ${t.itemName} (${t.qty} ${t.uom}) to ${t.jpName} - Due: ${t.returnDueDate}', style: const TextStyle(fontSize: 11))),
+                ...overdue.take(3).map((t) => Text('• ${t.itemName} (${_fmtQty(t.qty)} ${t.uom}) to ${t.jpName} - Due: ${_fmtPrettyDate(t.returnDueDate)}', style: const TextStyle(fontSize: 11))),
               ]),
             ),
           ),
-        Card(
-          color: const Color(0xFF0B2545),
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Text('Total Catalog Items: ${catalog.length}\nTotal JPs Active: ${jpList.length}\nCloud Status: $_lastSyncStatus', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-          ),
-        ),
+        Card(color: const Color(0xFF0B2545), child: Padding(padding: const EdgeInsets.all(14), child: Text('Total Catalog Items: ${catalog.length}\nTotal JPs Active: ${jpList.length}\nCloud Status: $_lastSyncStatus', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)))),
       ],
     );
   }
@@ -4479,38 +4400,21 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
         const Text('Store & Cloud Settings', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
         const SizedBox(height: 8),
         Card(
-          color: _cloudConnectionState == 'OFFLINE'
-              ? Colors.red.shade50
-              : (_cloudConnectionState == 'ONLINE' || _cloudConnectionState == 'RECONNECTED' ? Colors.green.shade50 : Colors.grey.shade100),
+          color: _cloudConnectionState == 'OFFLINE' ? Colors.red.shade50 : (_cloudConnectionState == 'ONLINE' || _cloudConnectionState == 'RECONNECTED' ? Colors.green.shade50 : Colors.grey.shade100),
           child: ListTile(
             leading: Icon(
-              _cloudConnectionState == 'OFFLINE'
-                  ? Icons.cloud_off
-                  : (_cloudConnectionState == 'ONLINE' || _cloudConnectionState == 'RECONNECTED' ? Icons.cloud_done : Icons.cloud_queue),
-              color: _cloudConnectionState == 'OFFLINE'
-                  ? Colors.red
-                  : (_cloudConnectionState == 'ONLINE' || _cloudConnectionState == 'RECONNECTED' ? Colors.green : Colors.grey),
+              _cloudConnectionState == 'OFFLINE' ? Icons.cloud_off : (_cloudConnectionState == 'ONLINE' || _cloudConnectionState == 'RECONNECTED' ? Icons.cloud_done : Icons.cloud_queue),
+              color: _cloudConnectionState == 'OFFLINE' ? Colors.red : (_cloudConnectionState == 'ONLINE' || _cloudConnectionState == 'RECONNECTED' ? Colors.green : Colors.grey),
             ),
             title: Text('Firebase Status: $_lastSyncStatus', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-            subtitle: Text(
-              _firebaseUrl.trim().isEmpty
-                  ? 'Enter your Firebase Database URL below to enable cloud sync.'
-                  : (_lastSyncError.isNotEmpty ? 'Error: $_lastSyncError' : 'URL: $_firebaseUrl'),
-              style: const TextStyle(fontSize: 11),
-            ),
+            subtitle: Text(_firebaseUrl.trim().isEmpty ? 'Enter your Firebase Database URL below to enable cloud sync.' : (_lastSyncError.isNotEmpty ? 'Error: $_lastSyncError' : 'URL: $_firebaseUrl'), style: const TextStyle(fontSize: 11)),
             trailing: _buildCloudStatusBadge(darkBg: false),
           ),
         ),
         const SizedBox(height: 10),
-        TextField(
-          controller: _settingsUrlCtrl,
-          decoration: const InputDecoration(labelText: 'Firebase URL', hintText: 'https://saari-store-default-rtdb.firebaseio.com'),
-        ),
+        TextField(controller: _settingsUrlCtrl, decoration: const InputDecoration(labelText: 'Firebase URL', hintText: 'https://saari-store-default-rtdb.firebaseio.com')),
         const SizedBox(height: 8),
-        TextField(
-          controller: _settingsKeyCtrl,
-          decoration: const InputDecoration(labelText: 'Branch Key', hintText: 'saari_general_store'),
-        ),
+        TextField(controller: _settingsKeyCtrl, decoration: const InputDecoration(labelText: 'Branch Key', hintText: 'saari_general_store')),
         const SizedBox(height: 10),
         Row(
           children: [
@@ -4555,32 +4459,8 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                 context: context,
                 builder: (ctx) => AlertDialog(
                   title: const Text('Change Store Password'),
-                  content: TextField(
-                    controller: nCtrl,
-                    autofocus: true,
-                    textInputAction: TextInputAction.done,
-                    decoration: const InputDecoration(labelText: 'New Password', hintText: 'Enter new password'),
-                    onSubmitted: (_) {
-                      if (nCtrl.text.trim().isNotEmpty) {
-                        setState(() => _storePassword = nCtrl.text.trim());
-                        _saveData();
-                        Navigator.pop(ctx);
-                      }
-                    },
-                  ),
-                  actions: [
-                    TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-                    ElevatedButton(
-                      onPressed: () {
-                        if (nCtrl.text.trim().isNotEmpty) {
-                          setState(() => _storePassword = nCtrl.text.trim());
-                          _saveData();
-                          Navigator.pop(ctx);
-                        }
-                      },
-                      child: const Text('Save'),
-                    ),
-                  ],
+                  content: TextField(controller: nCtrl, autofocus: true, textInputAction: TextInputAction.done, decoration: const InputDecoration(labelText: 'New Password', hintText: 'Enter new password'), onSubmitted: (_) { if (nCtrl.text.trim().isNotEmpty) { setState(() => _storePassword = nCtrl.text.trim()); _saveData(); Navigator.pop(ctx); } }),
+                  actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')), ElevatedButton(onPressed: () { if (nCtrl.text.trim().isNotEmpty) { setState(() => _storePassword = nCtrl.text.trim()); _saveData(); Navigator.pop(ctx); } }, child: const Text('Save'))],
                 ),
               );
             },
@@ -4597,33 +4477,8 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                 context: context,
                 builder: (ctx) => AlertDialog(
                   title: const Text('Change Management PIN'),
-                  content: TextField(
-                    controller: nCtrl,
-                    autofocus: true,
-                    keyboardType: TextInputType.number,
-                    textInputAction: TextInputAction.done,
-                    decoration: const InputDecoration(labelText: 'New Management PIN', hintText: 'Enter numeric PIN'),
-                    onSubmitted: (_) {
-                      if (nCtrl.text.trim().isNotEmpty) {
-                        setState(() => _managementPin = nCtrl.text.trim());
-                        _saveData();
-                        Navigator.pop(ctx);
-                      }
-                    },
-                  ),
-                  actions: [
-                    TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-                    ElevatedButton(
-                      onPressed: () {
-                        if (nCtrl.text.trim().isNotEmpty) {
-                          setState(() => _managementPin = nCtrl.text.trim());
-                          _saveData();
-                          Navigator.pop(ctx);
-                        }
-                      },
-                      child: const Text('Save'),
-                    ),
-                  ],
+                  content: TextField(controller: nCtrl, autofocus: true, keyboardType: TextInputType.number, textInputAction: TextInputAction.done, decoration: const InputDecoration(labelText: 'New Management PIN', hintText: 'Enter numeric PIN'), onSubmitted: (_) { if (nCtrl.text.trim().isNotEmpty) { setState(() => _managementPin = nCtrl.text.trim()); _saveData(); Navigator.pop(ctx); } }),
+                  actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')), ElevatedButton(onPressed: () { if (nCtrl.text.trim().isNotEmpty) { setState(() => _managementPin = nCtrl.text.trim()); _saveData(); Navigator.pop(ctx); } }, child: const Text('Save'))],
                 ),
               );
             },
@@ -4640,32 +4495,8 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                 context: context,
                 builder: (ctx) => AlertDialog(
                   title: const Text('Change Master Recovery Key'),
-                  content: TextField(
-                    controller: nCtrl,
-                    autofocus: true,
-                    textInputAction: TextInputAction.done,
-                    decoration: const InputDecoration(labelText: 'New Master Recovery Key', hintText: 'Enter secret recovery key'),
-                    onSubmitted: (_) {
-                      if (nCtrl.text.trim().isNotEmpty) {
-                        setState(() => _recoveryKey = nCtrl.text.trim());
-                        _saveData();
-                        Navigator.pop(ctx);
-                      }
-                    },
-                  ),
-                  actions: [
-                    TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-                    ElevatedButton(
-                      onPressed: () {
-                        if (nCtrl.text.trim().isNotEmpty) {
-                          setState(() => _recoveryKey = nCtrl.text.trim());
-                          _saveData();
-                          Navigator.pop(ctx);
-                        }
-                      },
-                      child: const Text('Save'),
-                    ),
-                  ],
+                  content: TextField(controller: nCtrl, autofocus: true, textInputAction: TextInputAction.done, decoration: const InputDecoration(labelText: 'New Master Recovery Key', hintText: 'Enter secret recovery key'), onSubmitted: (_) { if (nCtrl.text.trim().isNotEmpty) { setState(() => _recoveryKey = nCtrl.text.trim()); _saveData(); Navigator.pop(ctx); } }),
+                  actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')), ElevatedButton(onPressed: () { if (nCtrl.text.trim().isNotEmpty) { setState(() => _recoveryKey = nCtrl.text.trim()); _saveData(); Navigator.pop(ctx); } }, child: const Text('Save'))],
                 ),
               );
             },
