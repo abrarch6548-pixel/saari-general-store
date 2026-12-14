@@ -1447,307 +1447,484 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
 
     String qSearch = '';
     if (!mounted) return;
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (ctx) => StatefulBuilder(
-        builder: (context, setDState) {
-          final displayList = _filterCatalog(qSearch);
-          return AlertDialog(
-            title: Text(isEdit ? 'Edit Central Requisition' : 'New Central Store Requisition', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-            content: SizedBox(
-              width: isDesktop ? 900 : 560,
-              height: isDesktop ? 620 : 500,
-              child: Column(
-                children: [
-                  TextField(controller: targetCtrl, decoration: const InputDecoration(labelText: 'Target Central Store *', hintText: 'Enter target warehouse name')),
-                  const SizedBox(height: 6),
-                  if (!isEdit && pendingPrevList.isNotEmpty)
-                    Container(
-                      margin: const EdgeInsets.only(bottom: 6),
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (ctx) => StatefulBuilder(
+          builder: (context, setDState) {
+            final displayList = _filterCatalog(qSearch);
+            final selectedCount = checkedMap.values.where((v) => v).length;
+            return Scaffold(
+              appBar: AppBar(
+                backgroundColor: const Color(0xFF0B2545),
+                foregroundColor: Colors.white,
+                title: Text(
+                  isEdit ? 'Edit Central Requisition' : 'New Central Requisition',
+                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                ),
+                actions: [
+                  Center(
+                    child: Container(
+                      margin: const EdgeInsets.only(right: 12),
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                       decoration: BoxDecoration(
-                        color: const Color(0xFFFFF7ED),
-                        border: Border.all(color: const Color(0xFFF25F22)),
-                        borderRadius: BorderRadius.circular(8),
+                        color: const Color(0xFFF25F22),
+                        borderRadius: BorderRadius.circular(16),
                       ),
-                      child: ExpansionTile(
-                        initiallyExpanded: true,
-                        tilePadding: const EdgeInsets.symmetric(horizontal: 10),
-                        title: Text(
-                          'Previous Short / Pending Items (${pendingPrevList.length})',
-                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFFB45309)),
-                        ),
-                        subtitle: const Text(
-                          'Items not received or received short in earlier requisitions',
-                          style: TextStyle(fontSize: 10, color: Colors.black54),
-                        ),
-                        trailing: ElevatedButton.icon(
-                          style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFF25F22), foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4)),
-                          icon: const Icon(Icons.playlist_add, size: 14),
-                          label: const Text('Add All Pending', style: TextStyle(fontSize: 10)),
-                          onPressed: () {
-                            setDState(() {
-                              for (var p in pendingPrevList) {
-                                final id = p['itemId'] as String;
-                                final pend = (p['pendingQty'] as double);
-                                checkedMap[id] = true;
-                                reqQtyCtrls.putIfAbsent(id, () => TextEditingController()).text = pend.toStringAsFixed(pend % 1 == 0 ? 0 : 1);
-                              }
-                            });
-                          },
-                        ),
+                      child: Text(
+                        'Selected: $selectedCount Items',
+                        style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              body: SafeArea(
+                child: Column(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(10, 10, 10, 0),
+                      child: Column(
                         children: [
-                          ConstrainedBox(
-                            constraints: const BoxConstraints(maxHeight: 130),
-                            child: ListView.builder(
-                              shrinkWrap: true,
-                              itemCount: pendingPrevList.length,
-                              itemBuilder: (_, idx) {
-                                final p = pendingPrevList[idx];
-                                final id = p['itemId'] as String;
-                                final pend = p['pendingQty'] as double;
-                                final isAdded = checkedMap[id] == true;
-                                return ListTile(
-                                  dense: true,
-                                  visualDensity: VisualDensity.compact,
-                                  title: Text('${p['itemName']} (Pending: $pend ${p['uom']})', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-                                  subtitle: Text('Req: ${p['reqQty']} | Rec: ${p['receivedQty']} | Ref: ${p['lastReqNo']}', style: const TextStyle(fontSize: 10)),
-                                  trailing: OutlinedButton(
-                                    onPressed: () {
-                                      setDState(() {
+                          TextField(controller: targetCtrl, decoration: const InputDecoration(labelText: 'Target Central Store *', hintText: 'Enter target warehouse name')),
+                          const SizedBox(height: 6),
+                          if (!isEdit && pendingPrevList.isNotEmpty)
+                            Container(
+                              margin: const EdgeInsets.only(bottom: 6),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFFFF7ED),
+                                border: Border.all(color: const Color(0xFFF25F22)),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: ExpansionTile(
+                                initiallyExpanded: true,
+                                tilePadding: const EdgeInsets.symmetric(horizontal: 10),
+                                title: Text(
+                                  'Previous Short / Pending Items (${pendingPrevList.length})',
+                                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFFB45309)),
+                                ),
+                                subtitle: const Text(
+                                  'Items not received or received short in earlier requisitions',
+                                  style: TextStyle(fontSize: 10, color: Colors.black54),
+                                ),
+                                trailing: ElevatedButton.icon(
+                                  style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFF25F22), foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4)),
+                                  icon: const Icon(Icons.playlist_add, size: 14),
+                                  label: const Text('Add All Pending', style: TextStyle(fontSize: 10)),
+                                  onPressed: () {
+                                    setDState(() {
+                                      for (var p in pendingPrevList) {
+                                        final id = p['itemId'] as String;
+                                        final pend = (p['pendingQty'] as double);
                                         checkedMap[id] = true;
                                         reqQtyCtrls.putIfAbsent(id, () => TextEditingController()).text = pend.toStringAsFixed(pend % 1 == 0 ? 0 : 1);
-                                      });
-                                    },
-                                    child: Text(isAdded ? 'Added' : '+ Add', style: TextStyle(fontSize: 10, color: isAdded ? Colors.green : const Color(0xFF0B2545))),
+                                      }
+                                    });
+                                  },
+                                ),
+                                children: [
+                                  ConstrainedBox(
+                                    constraints: const BoxConstraints(maxHeight: 110),
+                                    child: ListView.builder(
+                                      shrinkWrap: true,
+                                      itemCount: pendingPrevList.length,
+                                      itemBuilder: (_, idx) {
+                                        final p = pendingPrevList[idx];
+                                        final id = p['itemId'] as String;
+                                        final pend = p['pendingQty'] as double;
+                                        final isAdded = checkedMap[id] == true;
+                                        return ListTile(
+                                          dense: true,
+                                          visualDensity: VisualDensity.compact,
+                                          title: Text('${p['itemName']} (Pending: $pend ${p['uom']})', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                                          subtitle: Text('Req: ${p['reqQty']} | Rec: ${p['receivedQty']} | Ref: ${p['lastReqNo']}', style: const TextStyle(fontSize: 10)),
+                                          trailing: OutlinedButton(
+                                            onPressed: () {
+                                              setDState(() {
+                                                checkedMap[id] = true;
+                                                reqQtyCtrls.putIfAbsent(id, () => TextEditingController()).text = pend.toStringAsFixed(pend % 1 == 0 ? 0 : 1);
+                                              });
+                                            },
+                                            child: Text(isAdded ? 'Added' : '+ Add', style: TextStyle(fontSize: 10, color: isAdded ? Colors.green : const Color(0xFF0B2545))),
+                                          ),
+                                        );
+                                      },
+                                    ),
                                   ),
-                                );
-                              },
+                                ],
+                              ),
                             ),
+                          TextField(
+                            decoration: const InputDecoration(prefixIcon: Icon(Icons.search, size: 18), hintText: 'Search material by any part of name or category...'),
+                            onChanged: (v) => setDState(() => qSearch = v),
                           ),
                         ],
                       ),
                     ),
-                  TextField(
-                    decoration: const InputDecoration(prefixIcon: Icon(Icons.search, size: 16), hintText: 'Search material by any part of name or category...'),
-                    onChanged: (v) => setDState(() => qSearch = v),
-                  ),
-                  const SizedBox(height: 6),
-                  Expanded(
-                    child: displayList.isEmpty
-                        ? const Center(child: Text('No matching material found.'))
-                        : ListView.separated(
-                            itemCount: displayList.length,
-                            separatorBuilder: (_, __) => const Divider(height: 1),
-                            itemBuilder: (ctx, idx) {
-                              final item = displayList[idx];
-                              final isChecked = checkedMap[item.id] ?? false;
-                              final reqCtrl = reqQtyCtrls[item.id]!;
-                              final prevCtrl = prevStockCtrls[item.id]!;
-                              final selectedUom = uomMap[item.id] ?? item.uom;
-                              final prevPend = pendingPrevMap[item.id];
+                    const SizedBox(height: 6),
+                    Expanded(
+                      child: displayList.isEmpty
+                          ? const Center(child: Text('No matching material found.'))
+                          : ListView.separated(
+                              padding: const EdgeInsets.symmetric(horizontal: 10),
+                              itemCount: displayList.length,
+                              separatorBuilder: (_, __) => const Divider(height: 1),
+                              itemBuilder: (ctx, idx) {
+                                final item = displayList[idx];
+                                final isChecked = checkedMap[item.id] ?? false;
+                                final reqCtrl = reqQtyCtrls[item.id]!;
+                                final prevCtrl = prevStockCtrls[item.id]!;
+                                final selectedUom = uomMap[item.id] ?? item.uom;
+                                final prevPend = pendingPrevMap[item.id];
 
-                              return Container(
-                                color: isChecked ? const Color(0xFFFFF7ED) : Colors.transparent,
-                                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-                                child: Column(
-                                  children: [
-                                    Row(
-                                      children: [
-                                        Checkbox(value: isChecked, onChanged: (v) => setDState(() => checkedMap[item.id] = v ?? false)),
-                                        Expanded(
-                                          child: Column(
-                                            crossAxisAlignment: CrossAxisAlignment.start,
-                                            children: [
-                                              Text(item.name, style: TextStyle(fontWeight: isChecked ? FontWeight.bold : FontWeight.normal, fontSize: 12)),
-                                              if (prevPend != null)
-                                                Text(
-                                                  'Previous Short/Pending: ${prevPend['pendingQty']} ${prevPend['uom']} (${prevPend['lastReqNo']})',
-                                                  style: const TextStyle(fontSize: 10, color: Colors.red, fontWeight: FontWeight.bold),
-                                                ),
-                                            ],
-                                          ),
-                                        ),
-                                        if (isChecked) ...[
-                                          IconButton(
-                                            icon: const Icon(Icons.remove_circle, size: 18, color: Colors.red),
-                                            onPressed: () {
-                                              double q = double.tryParse(reqCtrl.text) ?? 1;
-                                              if (q > 1) {
-                                                reqCtrl.text = (q - 1).toStringAsFixed(0);
-                                                setDState(() {});
-                                              }
-                                            },
-                                          ),
-                                          SizedBox(width: 45, child: TextField(controller: reqCtrl, keyboardType: TextInputType.number, textAlign: TextAlign.center)),
-                                          IconButton(
-                                            icon: const Icon(Icons.add_circle, size: 18, color: Colors.green),
-                                            onPressed: () {
-                                              double q = double.tryParse(reqCtrl.text) ?? 0;
-                                              reqCtrl.text = (q + 1).toStringAsFixed(0);
-                                              setDState(() {});
-                                            },
-                                          ),
-                                          const SizedBox(width: 6),
-                                          DropdownButton<String>(
-                                            value: commonUoms.contains(selectedUom) ? selectedUom : commonUoms.first,
-                                            items: commonUoms.map((u) => DropdownMenuItem(value: u, child: Text(u, style: const TextStyle(fontSize: 11)))).toList(),
-                                            onChanged: (v) => setDState(() => uomMap[item.id] = v!),
-                                          ),
-                                        ],
-                                      ],
-                                    ),
-                                    if (isChecked)
-                                      Padding(
-                                        padding: const EdgeInsets.only(left: 45, bottom: 4),
+                                return Container(
+                                  margin: const EdgeInsets.symmetric(vertical: 2),
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                                  decoration: BoxDecoration(
+                                    color: isChecked ? const Color(0xFFFFF7ED) : Colors.white,
+                                    borderRadius: BorderRadius.circular(8),
+                                    border: Border.all(color: isChecked ? const Color(0xFFF25F22) : Colors.black12),
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      InkWell(
+                                        onTap: () => setDState(() => checkedMap[item.id] = !isChecked),
                                         child: Row(
                                           children: [
-                                            const Text('Previous Store Balance: ', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
-                                            SizedBox(width: 55, child: TextField(controller: prevCtrl, keyboardType: TextInputType.number, textAlign: TextAlign.center, style: const TextStyle(fontSize: 11, color: Colors.blue))),
-                                            const SizedBox(width: 4),
-                                            Text(selectedUom, style: const TextStyle(fontSize: 10)),
+                                            Checkbox(value: isChecked, onChanged: (v) => setDState(() => checkedMap[item.id] = v ?? false)),
+                                            Expanded(
+                                              child: Column(
+                                                crossAxisAlignment: CrossAxisAlignment.start,
+                                                children: [
+                                                  Text(item.name, style: TextStyle(fontWeight: isChecked ? FontWeight.bold : FontWeight.w500, fontSize: 13)),
+                                                  Text('${item.category} | UOM: ${item.uom}', style: const TextStyle(fontSize: 10, color: Colors.black54)),
+                                                  if (prevPend != null)
+                                                    Text(
+                                                      'Previous Short/Pending: ${prevPend['pendingQty']} ${prevPend['uom']} (${prevPend['lastReqNo']})',
+                                                      style: const TextStyle(fontSize: 10, color: Colors.red, fontWeight: FontWeight.bold),
+                                                    ),
+                                                ],
+                                              ),
+                                            ),
                                           ],
                                         ),
                                       ),
-                                  ],
-                                ),
-                              );
-                            },
+                                      if (isChecked) ...[
+                                        const SizedBox(height: 4),
+                                        Padding(
+                                          padding: const EdgeInsets.only(left: 12),
+                                          child: SingleChildScrollView(
+                                            scrollDirection: Axis.horizontal,
+                                            child: Row(
+                                              children: [
+                                                const Text('Req Qty: ', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF0B2545))),
+                                                IconButton(
+                                                  constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                                                  padding: EdgeInsets.zero,
+                                                  icon: const Icon(Icons.remove_circle, size: 22, color: Colors.red),
+                                                  onPressed: () {
+                                                    double q = double.tryParse(reqCtrl.text) ?? 1;
+                                                    if (q > 1) {
+                                                      reqCtrl.text = (q - 1).toStringAsFixed(0);
+                                                      setDState(() {});
+                                                    }
+                                                  },
+                                                ),
+                                                SizedBox(
+                                                  width: 78,
+                                                  child: TextField(
+                                                    controller: reqCtrl,
+                                                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                                    textAlign: TextAlign.center,
+                                                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                                                    decoration: const InputDecoration(
+                                                      isDense: true,
+                                                      contentPadding: EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+                                                    ),
+                                                  ),
+                                                ),
+                                                IconButton(
+                                                  constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                                                  padding: EdgeInsets.zero,
+                                                  icon: const Icon(Icons.add_circle, size: 22, color: Colors.green),
+                                                  onPressed: () {
+                                                    double q = double.tryParse(reqCtrl.text) ?? 0;
+                                                    reqCtrl.text = (q + 1).toStringAsFixed(0);
+                                                    setDState(() {});
+                                                  },
+                                                ),
+                                                const SizedBox(width: 8),
+                                                DropdownButton<String>(
+                                                  value: commonUoms.contains(selectedUom) ? selectedUom : commonUoms.first,
+                                                  items: commonUoms.map((u) => DropdownMenuItem(value: u, child: Text(u, style: const TextStyle(fontSize: 12)))).toList(),
+                                                  onChanged: (v) => setDState(() => uomMap[item.id] = v!),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(height: 4),
+                                        Padding(
+                                          padding: const EdgeInsets.only(left: 12, bottom: 2),
+                                          child: Row(
+                                            children: [
+                                              const Text('Previous Store Balance: ', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                                              SizedBox(
+                                                width: 82,
+                                                child: TextField(
+                                                  controller: prevCtrl,
+                                                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                                  textAlign: TextAlign.center,
+                                                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Colors.blue),
+                                                  decoration: const InputDecoration(
+                                                    isDense: true,
+                                                    contentPadding: EdgeInsets.symmetric(horizontal: 6, vertical: 7),
+                                                  ),
+                                                ),
+                                              ),
+                                              const SizedBox(width: 6),
+                                              Text(selectedUom, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                                            ],
+                                          ),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                );
+                              },
+                            ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        border: const Border(top: BorderSide(color: Colors.black12)),
+                        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.06), blurRadius: 4, offset: const Offset(0, -2))],
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          TextField(controller: remarksCtrl, decoration: const InputDecoration(labelText: 'General Remarks', hintText: 'Optional notes')),
+                          const SizedBox(height: 8),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                'Total Selected: $selectedCount Item(s)',
+                                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF0B2545)),
+                              ),
+                              Row(
+                                children: [
+                                  TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+                                  const SizedBox(width: 6),
+                                  ElevatedButton(
+                                    style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFF25F22), foregroundColor: Colors.white),
+                                    onPressed: () {
+                                      final List<RequisitionLine> lines = [];
+                                      for (var item in catalog) {
+                                        if (checkedMap[item.id] == true) {
+                                          double q = double.tryParse(reqQtyCtrls[item.id]?.text ?? '0') ?? 0;
+                                          double pStock = double.tryParse(prevStockCtrls[item.id]?.text ?? '0') ?? 0;
+                                          if (q > 0) {
+                                            double existingRec = isEdit ? (existingReq.items.where((x) => x.itemId == item.id).firstOrNull?.receivedQty ?? 0.0) : 0.0;
+                                            lines.add(RequisitionLine(itemId: item.id, itemName: item.name, uom: uomMap[item.id] ?? item.uom, prevStock: pStock, reqQty: q, receivedQty: existingRec));
+                                          }
+                                        }
+                                      }
+                                      if (lines.isEmpty) {
+                                        ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(content: Text('Please select at least 1 item.')));
+                                        return;
+                                      }
+                                      setState(() {
+                                        if (isEdit) {
+                                          existingReq.targetStore = targetCtrl.text.trim();
+                                          existingReq.remarks = remarksCtrl.text.trim();
+                                          existingReq.items = lines;
+                                          existingReq.updatedAt = DateTime.now().toIso8601String();
+                                        } else {
+                                          requisitions.add(MaterialRequisition(
+                                            id: const Uuid().v4(),
+                                            reqNo: 'REQ-${DateFormat('yyMMdd').format(DateTime.now())}-${requisitions.length + 1}',
+                                            date: reqDate,
+                                            targetStore: targetCtrl.text.trim(),
+                                            remarks: remarksCtrl.text.trim(),
+                                            items: lines,
+                                            updatedAt: DateTime.now().toIso8601String(),
+                                          ));
+                                        }
+                                      });
+                                      _saveData();
+                                      _syncWithCloud(silent: true);
+                                      Navigator.pop(ctx);
+                                    },
+                                    child: Text(isEdit ? 'Update ($selectedCount)' : 'Submit ($selectedCount)'),
+                                  ),
+                                ],
+                              ),
+                            ],
                           ),
-                  ),
-                  TextField(controller: remarksCtrl, decoration: const InputDecoration(labelText: 'General Remarks', hintText: 'Optional notes')),
-                ],
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            ),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-              ElevatedButton(
-                onPressed: () {
-                  final List<RequisitionLine> lines = [];
-                  for (var item in catalog) {
-                    if (checkedMap[item.id] == true) {
-                      double q = double.tryParse(reqQtyCtrls[item.id]?.text ?? '0') ?? 0;
-                      double pStock = double.tryParse(prevStockCtrls[item.id]?.text ?? '0') ?? 0;
-                      if (q > 0) {
-                        double existingRec = isEdit ? (existingReq.items.where((x) => x.itemId == item.id).firstOrNull?.receivedQty ?? 0.0) : 0.0;
-                        lines.add(RequisitionLine(itemId: item.id, itemName: item.name, uom: uomMap[item.id] ?? item.uom, prevStock: pStock, reqQty: q, receivedQty: existingRec));
-                      }
-                    }
-                  }
-                  if (lines.isEmpty) return;
-                  setState(() {
-                    if (isEdit) {
-                      existingReq.targetStore = targetCtrl.text.trim();
-                      existingReq.remarks = remarksCtrl.text.trim();
-                      existingReq.items = lines;
-                      existingReq.updatedAt = DateTime.now().toIso8601String();
-                    } else {
-                      requisitions.add(MaterialRequisition(
-                        id: const Uuid().v4(),
-                        reqNo: 'REQ-${DateFormat('yyMMdd').format(DateTime.now())}-${requisitions.length + 1}',
-                        date: reqDate,
-                        targetStore: targetCtrl.text.trim(),
-                        remarks: remarksCtrl.text.trim(),
-                        items: lines,
-                        updatedAt: DateTime.now().toIso8601String(),
-                      ));
-                    }
-                  });
-                  _saveData();
-                  _syncWithCloud(silent: true);
-                  Navigator.pop(ctx);
-                },
-                child: Text(isEdit ? 'Update Requisition' : 'Submit Requisition'),
-              ),
-            ],
-          );
-        },
+            );
+          },
+        ),
       ),
     );
   }
 
   void _openRequisitionReceiveDialog(MaterialRequisition req) {
     final Map<String, TextEditingController> recCtrls = {for (var l in req.items) l.itemId: TextEditingController(text: l.receivedQty > 0 ? l.receivedQty.toString() : l.reqQty.toString())};
-    showDialog(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (context, setDState) => AlertDialog(
-          title: Text('Receive Goods - ${req.reqNo}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
-          content: SizedBox(
-            width: 480,
-            child: ListView.builder(
-              shrinkWrap: true,
-              itemCount: req.items.length,
-              itemBuilder: (ctx, idx) {
-                final line = req.items[idx];
-                final ctrl = recCtrls[line.itemId]!;
-                return Row(
-                  children: [
-                    Expanded(child: Text('${line.itemName} (Req: ${line.reqQty})', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold))),
-                    IconButton(
-                      icon: const Icon(Icons.remove_circle, size: 18, color: Colors.red),
-                      onPressed: () {
-                        double cur = double.tryParse(ctrl.text) ?? 0;
-                        if (cur > 0) {
-                          ctrl.text = (cur - 1).toStringAsFixed(0);
-                          setDState(() {});
-                        }
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (ctx) => StatefulBuilder(
+          builder: (context, setDState) => Scaffold(
+            appBar: AppBar(
+              backgroundColor: const Color(0xFF0B2545),
+              foregroundColor: Colors.white,
+              title: Text('Receive Goods - ${req.reqNo}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+              actions: [
+                Center(
+                  child: Container(
+                    margin: const EdgeInsets.only(right: 12),
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(color: const Color(0xFFF25F22), borderRadius: BorderRadius.circular(16)),
+                    child: Text('Items: ${req.items.length}', style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold)),
+                  ),
+                ),
+              ],
+            ),
+            body: SafeArea(
+              child: Column(
+                children: [
+                  Expanded(
+                    child: ListView.builder(
+                      padding: const EdgeInsets.all(10),
+                      itemCount: req.items.length,
+                      itemBuilder: (ctx, idx) {
+                        final line = req.items[idx];
+                        final ctrl = recCtrls[line.itemId]!;
+                        return Container(
+                          margin: const EdgeInsets.only(bottom: 8),
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(8), border: Border.all(color: Colors.black12)),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(line.itemName, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+                              Text('Requested: ${line.reqQty} ${line.uom}', style: const TextStyle(fontSize: 11, color: Colors.black54)),
+                              const SizedBox(height: 6),
+                              Row(
+                                children: [
+                                  const Text('Received Qty: ', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                                  IconButton(
+                                    constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                                    padding: EdgeInsets.zero,
+                                    icon: const Icon(Icons.remove_circle, size: 22, color: Colors.red),
+                                    onPressed: () {
+                                      double cur = double.tryParse(ctrl.text) ?? 0;
+                                      if (cur > 0) {
+                                        ctrl.text = (cur - 1).toStringAsFixed(0);
+                                        setDState(() {});
+                                      }
+                                    },
+                                  ),
+                                  SizedBox(
+                                    width: 78,
+                                    child: TextField(
+                                      controller: ctrl,
+                                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                      textAlign: TextAlign.center,
+                                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                                      decoration: const InputDecoration(
+                                        isDense: true,
+                                        contentPadding: EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+                                      ),
+                                    ),
+                                  ),
+                                  IconButton(
+                                    constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                                    padding: EdgeInsets.zero,
+                                    icon: const Icon(Icons.add_circle, size: 22, color: Colors.green),
+                                    onPressed: () {
+                                      double cur = double.tryParse(ctrl.text) ?? 0;
+                                      ctrl.text = (cur + 1).toStringAsFixed(0);
+                                      setDState(() {});
+                                    },
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Text(line.uom, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                                ],
+                              ),
+                            ],
+                          ),
+                        );
                       },
                     ),
-                    SizedBox(width: 45, child: TextField(controller: ctrl, keyboardType: TextInputType.number, textAlign: TextAlign.center)),
-                    IconButton(
-                      icon: const Icon(Icons.add_circle, size: 18, color: Colors.green),
-                      onPressed: () {
-                        double cur = double.tryParse(ctrl.text) ?? 0;
-                        ctrl.text = (cur + 1).toStringAsFixed(0);
-                        setDState(() {});
-                      },
+                  ),
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      border: const Border(top: BorderSide(color: Colors.black12)),
+                      boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.06), blurRadius: 4, offset: const Offset(0, -2))],
                     ),
-                    Text(line.uom, style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
-                  ],
-                );
-              },
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+                        const SizedBox(width: 8),
+                        ElevatedButton(
+                          style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0B2545), foregroundColor: Colors.white),
+                          onPressed: () {
+                            bool allFull = true, anyRec = false;
+                            setState(() {
+                              for (var line in req.items) {
+                                double rec = double.tryParse(recCtrls[line.itemId]?.text ?? '0') ?? 0.0;
+                                double delta = rec - line.receivedQty;
+                                if (delta > 0) {
+                                  transactions.add(StoreTx(
+                                    id: const Uuid().v4(),
+                                    type: 'RECEIVE',
+                                    itemId: line.itemId,
+                                    itemName: line.itemName,
+                                    category: '',
+                                    uom: line.uom,
+                                    qty: delta,
+                                    date: DateFormat('yyyy-MM-dd').format(DateTime.now()),
+                                    sourceOrPerson: req.targetStore,
+                                    remarks: 'Received ${req.reqNo}',
+                                    requisitionId: req.id,
+                                    updatedAt: DateTime.now().toIso8601String(),
+                                  ));
+                                }
+                                line.receivedQty = rec;
+                                if (rec < line.reqQty) allFull = false;
+                                if (rec > 0) anyRec = true;
+                              }
+                              req.status = allFull ? 'Received' : (anyRec ? 'Partial' : 'Sent');
+                              req.updatedAt = DateTime.now().toIso8601String();
+                            });
+                            _saveData();
+                            _syncWithCloud(silent: true);
+                            Navigator.pop(ctx);
+                          },
+                          child: const Text('Confirm Receipt'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-            ElevatedButton(
-              onPressed: () {
-                bool allFull = true, anyRec = false;
-                setState(() {
-                  for (var line in req.items) {
-                    double rec = double.tryParse(recCtrls[line.itemId]?.text ?? '0') ?? 0.0;
-                    double delta = rec - line.receivedQty;
-                    if (delta > 0) {
-                      transactions.add(StoreTx(
-                        id: const Uuid().v4(),
-                        type: 'RECEIVE',
-                        itemId: line.itemId,
-                        itemName: line.itemName,
-                        category: '',
-                        uom: line.uom,
-                        qty: delta,
-                        date: DateFormat('yyyy-MM-dd').format(DateTime.now()),
-                        sourceOrPerson: req.targetStore,
-                        remarks: 'Received ${req.reqNo}',
-                        requisitionId: req.id,
-                        updatedAt: DateTime.now().toIso8601String(),
-                      ));
-                    }
-                    line.receivedQty = rec;
-                    if (rec < line.reqQty) allFull = false;
-                    if (rec > 0) anyRec = true;
-                  }
-                  req.status = allFull ? 'Received' : (anyRec ? 'Partial' : 'Sent');
-                  req.updatedAt = DateTime.now().toIso8601String();
-                });
-                _saveData();
-                _syncWithCloud(silent: true);
-                Navigator.pop(ctx);
-              },
-              child: const Text('Confirm Receipt'),
-            ),
-          ],
         ),
       ),
     );
@@ -2297,176 +2474,273 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
     final Map<String, String> dueMap = {for (var i in catalog) i.id: DateFormat('yyyy-MM-dd').format(DateTime.now().add(const Duration(days: 7)))};
     final Map<String, TextEditingController> srCtrls = {for (var i in catalog) i.id: TextEditingController()};
 
-    showDialog(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (context, setDState) {
-          final freqMap = _getRoutineFrequencyMapForJp(selJp);
-          final sortedCatalog = _sortCatalogForJp(catalog, selJp);
-          final displayList = _filterCatalog(qSearch, source: sortedCatalog);
-          return AlertDialog(
-            title: const Text('Direct Issue to JP (No Request)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
-            content: SizedBox(
-              width: 600,
-              height: 500,
-              child: Column(
-                children: [
-                  DropdownButtonFormField<String>(
-                    value: selJp,
-                    items: jpList.map((j) => DropdownMenuItem(value: j.name, child: Text(j.name))).toList(),
-                    onChanged: (v) => setDState(() => selJp = v!),
-                    decoration: const InputDecoration(labelText: 'Select Destination JP *'),
-                  ),
-                  const SizedBox(height: 6),
-                  TextField(
-                    decoration: const InputDecoration(prefixIcon: Icon(Icons.search, size: 16), hintText: 'Search material by any part of name or category...'),
-                    onChanged: (v) => setDState(() => qSearch = v),
-                  ),
-                  const SizedBox(height: 6),
-                  Expanded(
-                    child: displayList.isEmpty
-                        ? const Center(child: Text('No matching material found.'))
-                        : ListView.builder(
-                            itemCount: displayList.length,
-                            itemBuilder: (ctx, idx) {
-                              final item = displayList[idx];
-                              final isChecked = chk[item.id] ?? false;
-                              final ctrl = qCtrls[item.id]!;
-                              final curStock = _getItemCurrentStock(item.id);
-                              final isRoutine = (freqMap[item.id] ?? 0) > 0;
-
-                              return Container(
-                                margin: const EdgeInsets.only(bottom: 4),
-                                padding: const EdgeInsets.all(4),
-                                color: isChecked ? const Color(0xFFFFF7ED) : (isRoutine ? const Color(0xFFF0F9FF) : Colors.transparent),
-                                child: Column(
-                                  children: [
-                                    Row(
-                                      children: [
-                                        Checkbox(value: isChecked, onChanged: (v) => setDState(() => chk[item.id] = v ?? false)),
-                                        Expanded(
-                                          child: Row(
-                                            children: [
-                                              if (isRoutine)
-                                                Container(
-                                                  margin: const EdgeInsets.only(right: 5),
-                                                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                                                  decoration: BoxDecoration(color: const Color(0xFF0B2545), borderRadius: BorderRadius.circular(4)),
-                                                  child: const Text('ROUTINE', style: TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold)),
-                                                ),
-                                              Expanded(
-                                                child: Text(
-                                                  '${item.name} (Stock: $curStock ${item.uom})',
-                                                  style: TextStyle(fontWeight: isChecked || isRoutine ? FontWeight.bold : FontWeight.normal, fontSize: 12),
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                        if (isChecked) ...[
-                                          IconButton(
-                                            icon: const Icon(Icons.remove_circle, size: 18, color: Colors.red),
-                                            onPressed: () {
-                                              double q = double.tryParse(ctrl.text) ?? 1;
-                                              if (q > 1) {
-                                                ctrl.text = (q - 1).toStringAsFixed(0);
-                                                setDState(() {});
-                                              }
-                                            },
-                                          ),
-                                          SizedBox(width: 40, child: TextField(controller: ctrl, keyboardType: TextInputType.number, textAlign: TextAlign.center)),
-                                          IconButton(
-                                            icon: const Icon(Icons.add_circle, size: 18, color: Colors.green),
-                                            onPressed: () {
-                                              double q = double.tryParse(ctrl.text) ?? 0;
-                                              ctrl.text = (q + 1).toStringAsFixed(0);
-                                              setDState(() {});
-                                            },
-                                          ),
-                                        ],
-                                      ],
-                                    ),
-                                    if (isChecked)
-                                      Column(
-                                        children: [
-                                          Row(
-                                            children: [
-                                              Checkbox(value: retMap[item.id] ?? false, onChanged: (v) => setDState(() => retMap[item.id] = v ?? false)),
-                                              const Text('Returnable', style: TextStyle(fontSize: 10, color: Colors.teal)),
-                                              const SizedBox(width: 8),
-                                              Expanded(
-                                                child: TextField(
-                                                  controller: srCtrls[item.id],
-                                                  style: const TextStyle(fontSize: 10),
-                                                  decoration: const InputDecoration(labelText: 'Serial No (Optional)', hintText: 'Enter serial number'),
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                          if (retMap[item.id] == true)
-                                            Align(
-                                              alignment: Alignment.centerLeft,
-                                              child: TextButton.icon(
-                                                icon: const Icon(Icons.calendar_today, size: 12),
-                                                label: Text('Return Due Date: ${dueMap[item.id]}', style: const TextStyle(fontSize: 11)),
-                                                onPressed: () async {
-                                                  final d = await showDatePicker(context: context, initialDate: DateTime.now().add(const Duration(days: 7)), firstDate: DateTime.now(), lastDate: DateTime(2035));
-                                                  if (d != null) setDState(() => dueMap[item.id] = DateFormat('yyyy-MM-dd').format(d));
-                                                },
-                                              ),
-                                            ),
-                                        ],
-                                      ),
-                                  ],
-                                ),
-                              );
-                            },
-                          ),
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (ctx) => StatefulBuilder(
+          builder: (context, setDState) {
+            final freqMap = _getRoutineFrequencyMapForJp(selJp);
+            final sortedCatalog = _sortCatalogForJp(catalog, selJp);
+            final displayList = _filterCatalog(qSearch, source: sortedCatalog);
+            final selectedCount = chk.values.where((v) => v).length;
+            return Scaffold(
+              appBar: AppBar(
+                backgroundColor: const Color(0xFF0B2545),
+                foregroundColor: Colors.white,
+                title: const Text('Direct Issue to JP', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                actions: [
+                  Center(
+                    child: Container(
+                      margin: const EdgeInsets.only(right: 12),
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF25F22),
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      child: Text(
+                        'Selected: $selectedCount Items',
+                        style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold),
+                      ),
+                    ),
                   ),
                 ],
               ),
-            ),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-              ElevatedButton(
-                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0B2545), foregroundColor: Colors.white),
-                onPressed: () {
-                  final List<StoreTx> issues = [];
-                  for (var item in catalog) {
-                    if (chk[item.id] == true) {
-                      double q = double.tryParse(qCtrls[item.id]?.text ?? '0') ?? 0;
-                      if (q > 0) {
-                        issues.add(StoreTx(
-                          id: const Uuid().v4(),
-                          type: 'ISSUE',
-                          itemId: item.id,
-                          itemName: item.name,
-                          category: item.category,
-                          uom: item.uom,
-                          qty: q,
-                          date: DateFormat('yyyy-MM-dd').format(DateTime.now()),
-                          jpName: selJp,
-                          serialNo: srCtrls[item.id]?.text.trim() ?? '',
-                          isReturnable: retMap[item.id] ?? false,
-                          returnDueDate: retMap[item.id] == true ? (dueMap[item.id] ?? '') : '',
-                          remarks: 'Direct Issue without Request',
-                          updatedAt: DateTime.now().toIso8601String(),
-                        ));
-                      }
-                    }
-                  }
-                  if (issues.isEmpty) return;
-                  setState(() => transactions.addAll(issues));
-                  _saveData();
-                  _syncWithCloud(silent: true);
-                  Navigator.pop(ctx);
-                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('${issues.length} Items Issued to $selJp Directly!')));
-                },
-                child: const Text('Confirm Direct Issue'),
+              body: SafeArea(
+                child: Column(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(10, 10, 10, 6),
+                      child: Column(
+                        children: [
+                          DropdownButtonFormField<String>(
+                            value: selJp,
+                            items: jpList.map((j) => DropdownMenuItem(value: j.name, child: Text(j.name))).toList(),
+                            onChanged: (v) => setDState(() => selJp = v!),
+                            decoration: const InputDecoration(labelText: 'Select Destination JP *'),
+                          ),
+                          const SizedBox(height: 6),
+                          TextField(
+                            decoration: const InputDecoration(prefixIcon: Icon(Icons.search, size: 18), hintText: 'Search material by any part of name or category...'),
+                            onChanged: (v) => setDState(() => qSearch = v),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Expanded(
+                      child: displayList.isEmpty
+                          ? const Center(child: Text('No matching material found.'))
+                          : ListView.builder(
+                              padding: const EdgeInsets.symmetric(horizontal: 10),
+                              itemCount: displayList.length,
+                              itemBuilder: (ctx, idx) {
+                                final item = displayList[idx];
+                                final isChecked = chk[item.id] ?? false;
+                                final ctrl = qCtrls[item.id]!;
+                                final curStock = _getItemCurrentStock(item.id);
+                                final isRoutine = (freqMap[item.id] ?? 0) > 0;
+
+                                return Container(
+                                  margin: const EdgeInsets.only(bottom: 6),
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                                  decoration: BoxDecoration(
+                                    color: isChecked ? const Color(0xFFFFF7ED) : (isRoutine ? const Color(0xFFF0F9FF) : Colors.white),
+                                    borderRadius: BorderRadius.circular(8),
+                                    border: Border.all(color: isChecked ? const Color(0xFFF25F22) : Colors.black12),
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      InkWell(
+                                        onTap: () => setDState(() => chk[item.id] = !isChecked),
+                                        child: Row(
+                                          children: [
+                                            Checkbox(value: isChecked, onChanged: (v) => setDState(() => chk[item.id] = v ?? false)),
+                                            Expanded(
+                                              child: Column(
+                                                crossAxisAlignment: CrossAxisAlignment.start,
+                                                children: [
+                                                  Row(
+                                                    children: [
+                                                      if (isRoutine)
+                                                        Container(
+                                                          margin: const EdgeInsets.only(right: 5),
+                                                          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                                                          decoration: BoxDecoration(color: const Color(0xFF0B2545), borderRadius: BorderRadius.circular(4)),
+                                                          child: const Text('ROUTINE', style: TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold)),
+                                                        ),
+                                                      Expanded(
+                                                        child: Text(
+                                                          item.name,
+                                                          style: TextStyle(fontWeight: isChecked || isRoutine ? FontWeight.bold : FontWeight.w500, fontSize: 13),
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                  Text(
+                                                    'Stock: $curStock ${item.uom} | ${item.category}',
+                                                    style: TextStyle(fontSize: 11, color: curStock > 0 ? Colors.green.shade700 : Colors.red),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      if (isChecked) ...[
+                                        const SizedBox(height: 6),
+                                        Padding(
+                                          padding: const EdgeInsets.only(left: 12),
+                                          child: Row(
+                                            children: [
+                                              const Text('Issue Qty: ', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF0B2545))),
+                                              IconButton(
+                                                constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                                                padding: EdgeInsets.zero,
+                                                icon: const Icon(Icons.remove_circle, size: 22, color: Colors.red),
+                                                onPressed: () {
+                                                  double q = double.tryParse(ctrl.text) ?? 1;
+                                                  if (q > 1) {
+                                                    ctrl.text = (q - 1).toStringAsFixed(0);
+                                                    setDState(() {});
+                                                  }
+                                                },
+                                              ),
+                                              SizedBox(
+                                                width: 78,
+                                                child: TextField(
+                                                  controller: ctrl,
+                                                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                                  textAlign: TextAlign.center,
+                                                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                                                  decoration: const InputDecoration(
+                                                    isDense: true,
+                                                    contentPadding: EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+                                                  ),
+                                                ),
+                                              ),
+                                              IconButton(
+                                                constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                                                padding: EdgeInsets.zero,
+                                                icon: const Icon(Icons.add_circle, size: 22, color: Colors.green),
+                                                onPressed: () {
+                                                  double q = double.tryParse(ctrl.text) ?? 0;
+                                                  ctrl.text = (q + 1).toStringAsFixed(0);
+                                                  setDState(() {});
+                                                },
+                                              ),
+                                              const SizedBox(width: 6),
+                                              Text(item.uom, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                                            ],
+                                          ),
+                                        ),
+                                        const SizedBox(height: 6),
+                                        Row(
+                                          children: [
+                                            Checkbox(value: retMap[item.id] ?? false, onChanged: (v) => setDState(() => retMap[item.id] = v ?? false)),
+                                            const Text('Returnable', style: TextStyle(fontSize: 11, color: Colors.teal, fontWeight: FontWeight.bold)),
+                                            const SizedBox(width: 8),
+                                            Expanded(
+                                              child: TextField(
+                                                controller: srCtrls[item.id],
+                                                style: const TextStyle(fontSize: 11),
+                                                decoration: const InputDecoration(
+                                                  isDense: true,
+                                                  labelText: 'Serial No (Optional)',
+                                                  hintText: 'Enter serial number',
+                                                  contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                        if (retMap[item.id] == true)
+                                          Align(
+                                            alignment: Alignment.centerLeft,
+                                            child: TextButton.icon(
+                                              icon: const Icon(Icons.calendar_today, size: 13),
+                                              label: Text('Return Due Date: ${dueMap[item.id]}', style: const TextStyle(fontSize: 12)),
+                                              onPressed: () async {
+                                                final d = await showDatePicker(context: context, initialDate: DateTime.now().add(const Duration(days: 7)), firstDate: DateTime.now(), lastDate: DateTime(2035));
+                                                if (d != null) setDState(() => dueMap[item.id] = DateFormat('yyyy-MM-dd').format(d));
+                                              },
+                                            ),
+                                          ),
+                                      ],
+                                    ],
+                                  ),
+                                );
+                              },
+                            ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        border: const Border(top: BorderSide(color: Colors.black12)),
+                        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.06), blurRadius: 4, offset: const Offset(0, -2))],
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            'Total Selected: $selectedCount Item(s)',
+                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF0B2545)),
+                          ),
+                          Row(
+                            children: [
+                              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+                              const SizedBox(width: 6),
+                              ElevatedButton(
+                                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0B2545), foregroundColor: Colors.white),
+                                onPressed: () {
+                                  final List<StoreTx> issues = [];
+                                  for (var item in catalog) {
+                                    if (chk[item.id] == true) {
+                                      double q = double.tryParse(qCtrls[item.id]?.text ?? '0') ?? 0;
+                                      if (q > 0) {
+                                        issues.add(StoreTx(
+                                          id: const Uuid().v4(),
+                                          type: 'ISSUE',
+                                          itemId: item.id,
+                                          itemName: item.name,
+                                          category: item.category,
+                                          uom: item.uom,
+                                          qty: q,
+                                          date: DateFormat('yyyy-MM-dd').format(DateTime.now()),
+                                          jpName: selJp,
+                                          serialNo: srCtrls[item.id]?.text.trim() ?? '',
+                                          isReturnable: retMap[item.id] ?? false,
+                                          returnDueDate: retMap[item.id] == true ? (dueMap[item.id] ?? '') : '',
+                                          remarks: 'Direct Issue without Request',
+                                          updatedAt: DateTime.now().toIso8601String(),
+                                        ));
+                                      }
+                                    }
+                                  }
+                                  if (issues.isEmpty) {
+                                    ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(content: Text('Please select at least 1 item.')));
+                                    return;
+                                  }
+                                  setState(() => transactions.addAll(issues));
+                                  _saveData();
+                                  _syncWithCloud(silent: true);
+                                  Navigator.pop(ctx);
+                                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('${issues.length} Items Issued to $selJp Directly!')));
+                                },
+                                child: Text('Issue ($selectedCount)'),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            ],
-          );
-        },
+            );
+          },
+        ),
       ),
     );
   }
@@ -2477,133 +2751,201 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
     final Map<String, String> dueMap = {for (var l in req.items) l.itemId: DateFormat('yyyy-MM-dd').format(DateTime.now().add(const Duration(days: 7)))};
     final Map<String, TextEditingController> srCtrls = {for (var l in req.items) l.itemId: TextEditingController()};
 
-    showDialog(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (context, setDState) => AlertDialog(
-          title: Text('Approve & Issue to ${req.jpName}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
-          content: SizedBox(
-            width: 580,
-            height: 480,
-            child: ListView.builder(
-              itemCount: req.items.length,
-              itemBuilder: (ctx, idx) {
-                final line = req.items[idx];
-                final ctrl = issueCtrls[line.itemId]!;
-                final curStock = _getItemCurrentStock(line.itemId);
-
-                return Container(
-                  margin: const EdgeInsets.only(bottom: 6),
-                  padding: const EdgeInsets.all(6),
-                  decoration: BoxDecoration(color: Colors.grey.shade50, borderRadius: BorderRadius.circular(6), border: Border.all(color: Colors.black12)),
-                  child: Column(
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                              Text(line.itemName, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
-                              Text('Requested: ${line.reqQty} ${line.uom} | In-Stock: $curStock', style: TextStyle(fontSize: 10, color: curStock > 0 ? Colors.green : Colors.red)),
-                              if (line.itemRemarks.isNotEmpty) Text('JP Note: ${line.itemRemarks}', style: const TextStyle(fontSize: 10, color: Colors.blueGrey)),
-                            ]),
-                          ),
-                          const Text('Issue Qty: ', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-                          IconButton(
-                            icon: const Icon(Icons.remove_circle, size: 18, color: Colors.red),
-                            onPressed: () {
-                              double q = double.tryParse(ctrl.text) ?? 0;
-                              if (q > 0) {
-                                ctrl.text = (q - 1).toStringAsFixed(0);
-                                setDState(() {});
-                              }
-                            },
-                          ),
-                          SizedBox(width: 45, child: TextField(controller: ctrl, keyboardType: TextInputType.number, textAlign: TextAlign.center)),
-                          IconButton(
-                            icon: const Icon(Icons.add_circle, size: 18, color: Colors.green),
-                            onPressed: () {
-                              double q = double.tryParse(ctrl.text) ?? 0;
-                              ctrl.text = (q + 1).toStringAsFixed(0);
-                              setDState(() {});
-                            },
-                          ),
-                        ],
-                      ),
-                      Row(
-                        children: [
-                          Checkbox(value: retMap[line.itemId] ?? false, onChanged: (v) => setDState(() => retMap[line.itemId] = v ?? false)),
-                          const Text('Returnable Item', style: TextStyle(fontSize: 10, color: Colors.teal)),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: TextField(
-                              controller: srCtrls[line.itemId],
-                              style: const TextStyle(fontSize: 11),
-                              decoration: const InputDecoration(labelText: 'Serial No (Optional)', hintText: 'Enter serial number'),
-                            ),
-                          ),
-                        ],
-                      ),
-                      if (retMap[line.itemId] == true)
-                        Align(
-                          alignment: Alignment.centerLeft,
-                          child: TextButton.icon(
-                            icon: const Icon(Icons.calendar_today, size: 12),
-                            label: Text('Return Due Date: ${dueMap[line.itemId]}', style: const TextStyle(fontSize: 11)),
-                            onPressed: () async {
-                              final d = await showDatePicker(context: context, initialDate: DateTime.now().add(const Duration(days: 7)), firstDate: DateTime.now(), lastDate: DateTime(2035));
-                              if (d != null) setDState(() => dueMap[line.itemId] = DateFormat('yyyy-MM-dd').format(d));
-                            },
-                          ),
-                        ),
-                    ],
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (ctx) => StatefulBuilder(
+          builder: (context, setDState) {
+            final issuingCount = req.items.where((l) => (double.tryParse(issueCtrls[l.itemId]?.text ?? '0') ?? 0) > 0).length;
+            return Scaffold(
+              appBar: AppBar(
+                backgroundColor: const Color(0xFF0B2545),
+                foregroundColor: Colors.white,
+                title: Text('Issue to ${req.jpName}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                actions: [
+                  Center(
+                    child: Container(
+                      margin: const EdgeInsets.only(right: 12),
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                      decoration: BoxDecoration(color: const Color(0xFFF25F22), borderRadius: BorderRadius.circular(16)),
+                      child: Text('Issuing: $issuingCount / ${req.items.length}', style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold)),
+                    ),
                   ),
-                );
-              },
-            ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFF25F22), foregroundColor: Colors.white),
-              onPressed: () {
-                bool allFull = true, anyIssued = false;
-                setState(() {
-                  for (var line in req.items) {
-                    double issueQ = double.tryParse(issueCtrls[line.itemId]?.text ?? '0') ?? 0;
-                    if (issueQ > 0) {
-                      anyIssued = true;
-                      transactions.add(StoreTx(
-                        id: const Uuid().v4(),
-                        type: 'ISSUE',
-                        itemId: line.itemId,
-                        itemName: line.itemName,
-                        category: '',
-                        uom: line.uom,
-                        qty: issueQ,
-                        date: DateFormat('yyyy-MM-dd').format(DateTime.now()),
-                        jpName: req.jpName,
-                        serialNo: srCtrls[line.itemId]?.text.trim() ?? '',
-                        isReturnable: retMap[line.itemId] ?? false,
-                        returnDueDate: retMap[line.itemId] == true ? (dueMap[line.itemId] ?? '') : '',
-                        remarks: 'Issued against JP Req #${req.reqNo}',
-                        requisitionId: req.id,
-                        updatedAt: DateTime.now().toIso8601String(),
-                      ));
-                    }
-                    line.issuedQty += issueQ;
-                    if (line.issuedQty < line.reqQty) allFull = false;
-                  }
-                  req.status = allFull ? 'Issued' : (anyIssued ? 'Partial' : 'Pending');
-                  req.updatedAt = DateTime.now().toIso8601String();
-                });
-                _saveData();
-                _syncWithCloud(silent: true);
-                Navigator.pop(ctx);
-                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Material Issued to JP and Stock Deducted!')));
-              },
-              child: const Text('Confirm & Issue Material'),
-            ),
-          ],
+                ],
+              ),
+              body: SafeArea(
+                child: Column(
+                  children: [
+                    Expanded(
+                      child: ListView.builder(
+                        padding: const EdgeInsets.all(10),
+                        itemCount: req.items.length,
+                        itemBuilder: (ctx, idx) {
+                          final line = req.items[idx];
+                          final ctrl = issueCtrls[line.itemId]!;
+                          final curStock = _getItemCurrentStock(line.itemId);
+
+                          return Container(
+                            margin: const EdgeInsets.only(bottom: 8),
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(8), border: Border.all(color: Colors.black12)),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(line.itemName, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                                Text('Requested: ${line.reqQty} ${line.uom} | In-Stock: $curStock', style: TextStyle(fontSize: 11, color: curStock > 0 ? Colors.green.shade700 : Colors.red)),
+                                if (line.itemRemarks.isNotEmpty) Text('JP Note: ${line.itemRemarks}', style: const TextStyle(fontSize: 11, color: Colors.blueGrey)),
+                                const SizedBox(height: 6),
+                                Row(
+                                  children: [
+                                    const Text('Issue Qty: ', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF0B2545))),
+                                    IconButton(
+                                      constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                                      padding: EdgeInsets.zero,
+                                      icon: const Icon(Icons.remove_circle, size: 22, color: Colors.red),
+                                      onPressed: () {
+                                        double q = double.tryParse(ctrl.text) ?? 0;
+                                        if (q > 0) {
+                                          ctrl.text = (q - 1).toStringAsFixed(0);
+                                          setDState(() {});
+                                        }
+                                      },
+                                    ),
+                                    SizedBox(
+                                      width: 78,
+                                      child: TextField(
+                                        controller: ctrl,
+                                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                        textAlign: TextAlign.center,
+                                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                                        onChanged: (_) => setDState(() {}),
+                                        decoration: const InputDecoration(
+                                          isDense: true,
+                                          contentPadding: EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+                                        ),
+                                      ),
+                                    ),
+                                    IconButton(
+                                      constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                                      padding: EdgeInsets.zero,
+                                      icon: const Icon(Icons.add_circle, size: 22, color: Colors.green),
+                                      onPressed: () {
+                                        double q = double.tryParse(ctrl.text) ?? 0;
+                                        ctrl.text = (q + 1).toStringAsFixed(0);
+                                        setDState(() {});
+                                      },
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Text(line.uom, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                                  ],
+                                ),
+                                const SizedBox(height: 6),
+                                Row(
+                                  children: [
+                                    Checkbox(value: retMap[line.itemId] ?? false, onChanged: (v) => setDState(() => retMap[line.itemId] = v ?? false)),
+                                    const Text('Returnable Item', style: TextStyle(fontSize: 11, color: Colors.teal, fontWeight: FontWeight.bold)),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: TextField(
+                                        controller: srCtrls[line.itemId],
+                                        style: const TextStyle(fontSize: 11),
+                                        decoration: const InputDecoration(
+                                          isDense: true,
+                                          labelText: 'Serial No (Optional)',
+                                          hintText: 'Enter serial number',
+                                          contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                if (retMap[line.itemId] == true)
+                                  Align(
+                                    alignment: Alignment.centerLeft,
+                                    child: TextButton.icon(
+                                      icon: const Icon(Icons.calendar_today, size: 13),
+                                      label: Text('Return Due Date: ${dueMap[line.itemId]}', style: const TextStyle(fontSize: 12)),
+                                      onPressed: () async {
+                                        final d = await showDatePicker(context: context, initialDate: DateTime.now().add(const Duration(days: 7)), firstDate: DateTime.now(), lastDate: DateTime(2035));
+                                        if (d != null) setDState(() => dueMap[line.itemId] = DateFormat('yyyy-MM-dd').format(d));
+                                      },
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        border: const Border(top: BorderSide(color: Colors.black12)),
+                        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.06), blurRadius: 4, offset: const Offset(0, -2))],
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            'Issuing: $issuingCount Item(s)',
+                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF0B2545)),
+                          ),
+                          Row(
+                            children: [
+                              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+                              const SizedBox(width: 6),
+                              ElevatedButton(
+                                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFF25F22), foregroundColor: Colors.white),
+                                onPressed: () {
+                                  bool allFull = true, anyIssued = false;
+                                  setState(() {
+                                    for (var line in req.items) {
+                                      double issueQ = double.tryParse(issueCtrls[line.itemId]?.text ?? '0') ?? 0;
+                                      if (issueQ > 0) {
+                                        anyIssued = true;
+                                        transactions.add(StoreTx(
+                                          id: const Uuid().v4(),
+                                          type: 'ISSUE',
+                                          itemId: line.itemId,
+                                          itemName: line.itemName,
+                                          category: '',
+                                          uom: line.uom,
+                                          qty: issueQ,
+                                          date: DateFormat('yyyy-MM-dd').format(DateTime.now()),
+                                          jpName: req.jpName,
+                                          serialNo: srCtrls[line.itemId]?.text.trim() ?? '',
+                                          isReturnable: retMap[line.itemId] ?? false,
+                                          returnDueDate: retMap[line.itemId] == true ? (dueMap[line.itemId] ?? '') : '',
+                                          remarks: 'Issued against JP Req #${req.reqNo}',
+                                          requisitionId: req.id,
+                                          updatedAt: DateTime.now().toIso8601String(),
+                                        ));
+                                      }
+                                      line.issuedQty += issueQ;
+                                      if (line.issuedQty < line.reqQty) allFull = false;
+                                    }
+                                    req.status = allFull ? 'Issued' : (anyIssued ? 'Partial' : 'Pending');
+                                    req.updatedAt = DateTime.now().toIso8601String();
+                                  });
+                                  _saveData();
+                                  _syncWithCloud(silent: true);
+                                  Navigator.pop(ctx);
+                                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Material Issued to JP and Stock Deducted!')));
+                                },
+                                child: Text('Issue ($issuingCount)'),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
         ),
       ),
     );
@@ -3574,197 +3916,290 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
       }
     }
 
-    showDialog(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (context, setDState) {
-          final displayList = _filterCatalog(qSearch, source: sortedCatalog);
-          return AlertDialog(
-            title: Text(isEdit ? 'Edit Material Request (${existingReq.reqNo})' : 'New Material Request', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
-            content: SizedBox(
-              width: 600,
-              height: 520,
-              child: Column(
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text('Request Date: $reqDate', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-                      TextButton.icon(
-                        icon: const Icon(Icons.calendar_today, size: 13),
-                        label: Text('Needed By: $needDate', style: const TextStyle(fontSize: 11)),
-                        onPressed: () async {
-                          final d = await showDatePicker(context: context, initialDate: DateTime.now().add(const Duration(days: 2)), firstDate: DateTime.now(), lastDate: DateTime(2035));
-                          if (d != null) setDState(() => needDate = DateFormat('yyyy-MM-dd').format(d));
-                        },
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (ctx) => StatefulBuilder(
+          builder: (context, setDState) {
+            final displayList = _filterCatalog(qSearch, source: sortedCatalog);
+            final selectedCount = chk.values.where((v) => v).length;
+            return Scaffold(
+              appBar: AppBar(
+                backgroundColor: const Color(0xFF0B2545),
+                foregroundColor: Colors.white,
+                title: Text(
+                  isEdit ? 'Edit Request (${existingReq.reqNo})' : 'New Material Request',
+                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                ),
+                actions: [
+                  Center(
+                    child: Container(
+                      margin: const EdgeInsets.only(right: 12),
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF25F22),
+                        borderRadius: BorderRadius.circular(16),
                       ),
-                    ],
-                  ),
-                  TextField(
-                    decoration: const InputDecoration(
-                      prefixIcon: Icon(Icons.search, size: 18),
-                      hintText: 'Search material by any part of name or category...',
+                      child: Text(
+                        'Selected: $selectedCount Items',
+                        style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold),
+                      ),
                     ),
-                    onChanged: (v) => setDState(() => qSearch = v),
-                  ),
-                  const SizedBox(height: 6),
-                  Expanded(
-                    child: displayList.isEmpty
-                        ? const Center(child: Text('No matching material found.'))
-                        : ListView.builder(
-                            itemCount: displayList.length,
-                            itemBuilder: (ctx, idx) {
-                              final item = displayList[idx];
-                              final isChecked = chk[item.id] ?? false;
-                              final ctrl = qCtrls[item.id]!;
-                              final remCtrl = remCtrls[item.id]!;
-                              final selectedUom = uomMap[item.id] ?? item.uom;
-                              final alreadyIssued = issuedMap[item.id] ?? 0.0;
-                              final isRoutine = (freqMap[item.id] ?? 0) > 0;
-
-                              return Container(
-                                margin: const EdgeInsets.only(bottom: 4),
-                                padding: const EdgeInsets.all(4),
-                                color: isChecked ? const Color(0xFFFFF7ED) : (isRoutine ? const Color(0xFFF0F9FF) : Colors.transparent),
-                                child: Column(
-                                  children: [
-                                    Row(
-                                      children: [
-                                        Checkbox(
-                                          value: isChecked,
-                                          onChanged: alreadyIssued > 0
-                                              ? null
-                                              : (v) => setDState(() => chk[item.id] = v ?? false),
-                                        ),
-                                        Expanded(
-                                          child: Column(
-                                            crossAxisAlignment: CrossAxisAlignment.start,
-                                            children: [
-                                              Row(
-                                                children: [
-                                                  if (isRoutine)
-                                                    Container(
-                                                      margin: const EdgeInsets.only(right: 5),
-                                                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                                                      decoration: BoxDecoration(color: const Color(0xFF0B2545), borderRadius: BorderRadius.circular(4)),
-                                                      child: const Text('ROUTINE', style: TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold)),
-                                                    ),
-                                                  Expanded(
-                                                    child: Text(
-                                                      '${item.name} (${item.category})',
-                                                      style: TextStyle(fontWeight: isChecked || isRoutine ? FontWeight.bold : FontWeight.normal, fontSize: 12),
-                                                    ),
-                                                  ),
-                                                ],
-                                              ),
-                                              if (alreadyIssued > 0)
-                                                Text('Already Issued: $alreadyIssued $selectedUom', style: const TextStyle(fontSize: 10, color: Colors.green)),
-                                            ],
-                                          ),
-                                        ),
-                                        if (isChecked) ...[
-                                          IconButton(
-                                            icon: const Icon(Icons.remove_circle, size: 18, color: Colors.red),
-                                            onPressed: () {
-                                              double q = double.tryParse(ctrl.text) ?? 1;
-                                              double minAllowed = alreadyIssued > 0 ? alreadyIssued : 1;
-                                              if (q > minAllowed) {
-                                                ctrl.text = (q - 1).toStringAsFixed(0);
-                                                setDState(() {});
-                                              }
-                                            },
-                                          ),
-                                          SizedBox(width: 40, child: TextField(controller: ctrl, keyboardType: TextInputType.number, textAlign: TextAlign.center)),
-                                          IconButton(
-                                            icon: const Icon(Icons.add_circle, size: 18, color: Colors.green),
-                                            onPressed: () {
-                                              double q = double.tryParse(ctrl.text) ?? 0;
-                                              ctrl.text = (q + 1).toStringAsFixed(0);
-                                              setDState(() {});
-                                            },
-                                          ),
-                                          const SizedBox(width: 4),
-                                          DropdownButton<String>(
-                                            value: commonUoms.contains(selectedUom) ? selectedUom : commonUoms.first,
-                                            items: commonUoms.map((u) => DropdownMenuItem(value: u, child: Text(u, style: const TextStyle(fontSize: 10)))).toList(),
-                                            onChanged: (v) => setDState(() => uomMap[item.id] = v!),
-                                          ),
-                                        ],
-                                      ],
-                                    ),
-                                    if (isChecked)
-                                      TextField(
-                                        controller: remCtrl,
-                                        style: const TextStyle(fontSize: 10),
-                                        decoration: const InputDecoration(
-                                          labelText: 'Item Note / Reason (Optional)',
-                                          hintText: 'Enter item note',
-                                          contentPadding: EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                              );
-                            },
-                          ),
                   ),
                 ],
               ),
-            ),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-              ElevatedButton(
-                onPressed: () {
-                  final List<JpReqLine> lines = [];
-                  for (var item in catalog) {
-                    if (chk[item.id] == true) {
-                      double q = double.tryParse(qCtrls[item.id]?.text ?? '0') ?? 0;
-                      double issued = issuedMap[item.id] ?? 0.0;
-                      if (q < issued) q = issued;
-                      if (q > 0) {
-                        lines.add(JpReqLine(
-                          itemId: item.id,
-                          itemName: item.name,
-                          uom: uomMap[item.id] ?? item.uom,
-                          reqQty: q,
-                          issuedQty: issued,
-                          itemRemarks: remCtrls[item.id]?.text.trim() ?? '',
-                        ));
-                      }
-                    }
-                  }
-                  if (lines.isEmpty) return;
-                  setState(() {
-                    if (isEdit) {
-                      existingReq.requiredByDate = needDate;
-                      existingReq.items = lines;
-                      existingReq.isEdited = true;
-                      existingReq.lastEditedAt = DateFormat('hh:mm a').format(DateTime.now());
-                      bool allFull = lines.every((l) => l.issuedQty >= l.reqQty);
-                      bool anyIssued = lines.any((l) => l.issuedQty > 0);
-                      existingReq.status = allFull ? 'Issued' : (anyIssued ? 'Partial' : 'Pending');
-                      existingReq.updatedAt = DateTime.now().toIso8601String();
-                    } else {
-                      jpRequisitions.add(JpRequisition(
-                        id: const Uuid().v4(),
-                        reqNo: 'JPREQ-${DateFormat('yyMMdd').format(DateTime.now())}-${jpRequisitions.length + 1}',
-                        jpName: _loggedJpName,
-                        requestDate: reqDate,
-                        requiredByDate: needDate,
-                        items: lines,
-                        updatedAt: DateTime.now().toIso8601String(),
-                      ));
-                    }
-                  });
-                  _saveData();
-                  _syncWithCloud(silent: false);
-                  Navigator.pop(ctx);
-                },
-                child: Text(isEdit ? 'Save Adjustments' : 'Send to Store'),
+              body: SafeArea(
+                child: Column(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(10, 8, 10, 6),
+                      child: Column(
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text('Request Date: $reqDate', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                              TextButton.icon(
+                                icon: const Icon(Icons.calendar_today, size: 14),
+                                label: Text('Needed By: $needDate', style: const TextStyle(fontSize: 12)),
+                                onPressed: () async {
+                                  final d = await showDatePicker(context: context, initialDate: DateTime.now().add(const Duration(days: 2)), firstDate: DateTime.now(), lastDate: DateTime(2035));
+                                  if (d != null) setDState(() => needDate = DateFormat('yyyy-MM-dd').format(d));
+                                },
+                              ),
+                            ],
+                          ),
+                          TextField(
+                            decoration: const InputDecoration(
+                              prefixIcon: Icon(Icons.search, size: 18),
+                              hintText: 'Search material by any part of name or category...',
+                            ),
+                            onChanged: (v) => setDState(() => qSearch = v),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Expanded(
+                      child: displayList.isEmpty
+                          ? const Center(child: Text('No matching material found.'))
+                          : ListView.builder(
+                              padding: const EdgeInsets.symmetric(horizontal: 10),
+                              itemCount: displayList.length,
+                              itemBuilder: (ctx, idx) {
+                                final item = displayList[idx];
+                                final isChecked = chk[item.id] ?? false;
+                                final ctrl = qCtrls[item.id]!;
+                                final remCtrl = remCtrls[item.id]!;
+                                final selectedUom = uomMap[item.id] ?? item.uom;
+                                final alreadyIssued = issuedMap[item.id] ?? 0.0;
+                                final isRoutine = (freqMap[item.id] ?? 0) > 0;
+
+                                return Container(
+                                  margin: const EdgeInsets.only(bottom: 6),
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                                  decoration: BoxDecoration(
+                                    color: isChecked ? const Color(0xFFFFF7ED) : (isRoutine ? const Color(0xFFF0F9FF) : Colors.white),
+                                    borderRadius: BorderRadius.circular(8),
+                                    border: Border.all(color: isChecked ? const Color(0xFFF25F22) : Colors.black12),
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      InkWell(
+                                        onTap: alreadyIssued > 0 ? null : () => setDState(() => chk[item.id] = !isChecked),
+                                        child: Row(
+                                          children: [
+                                            Checkbox(
+                                              value: isChecked,
+                                              onChanged: alreadyIssued > 0
+                                                  ? null
+                                                  : (v) => setDState(() => chk[item.id] = v ?? false),
+                                            ),
+                                            Expanded(
+                                              child: Column(
+                                                crossAxisAlignment: CrossAxisAlignment.start,
+                                                children: [
+                                                  Row(
+                                                    children: [
+                                                      if (isRoutine)
+                                                        Container(
+                                                          margin: const EdgeInsets.only(right: 5),
+                                                          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                                                          decoration: BoxDecoration(color: const Color(0xFF0B2545), borderRadius: BorderRadius.circular(4)),
+                                                          child: const Text('ROUTINE', style: TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold)),
+                                                        ),
+                                                      Expanded(
+                                                        child: Text(
+                                                          '${item.name} (${item.category})',
+                                                          style: TextStyle(fontWeight: isChecked || isRoutine ? FontWeight.bold : FontWeight.w500, fontSize: 13),
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                  if (alreadyIssued > 0)
+                                                    Text('Already Issued: $alreadyIssued $selectedUom', style: const TextStyle(fontSize: 11, color: Colors.green, fontWeight: FontWeight.bold)),
+                                                ],
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      if (isChecked) ...[
+                                        const SizedBox(height: 6),
+                                        Padding(
+                                          padding: const EdgeInsets.only(left: 12),
+                                          child: SingleChildScrollView(
+                                            scrollDirection: Axis.horizontal,
+                                            child: Row(
+                                              children: [
+                                                const Text('Qty: ', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF0B2545))),
+                                                IconButton(
+                                                  constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                                                  padding: EdgeInsets.zero,
+                                                  icon: const Icon(Icons.remove_circle, size: 22, color: Colors.red),
+                                                  onPressed: () {
+                                                    double q = double.tryParse(ctrl.text) ?? 1;
+                                                    double minAllowed = alreadyIssued > 0 ? alreadyIssued : 1;
+                                                    if (q > minAllowed) {
+                                                      ctrl.text = (q - 1).toStringAsFixed(0);
+                                                      setDState(() {});
+                                                    }
+                                                  },
+                                                ),
+                                                SizedBox(
+                                                  width: 78,
+                                                  child: TextField(
+                                                    controller: ctrl,
+                                                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                                    textAlign: TextAlign.center,
+                                                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                                                    decoration: const InputDecoration(
+                                                      isDense: true,
+                                                      contentPadding: EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+                                                    ),
+                                                  ),
+                                                ),
+                                                IconButton(
+                                                  constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                                                  padding: EdgeInsets.zero,
+                                                  icon: const Icon(Icons.add_circle, size: 22, color: Colors.green),
+                                                  onPressed: () {
+                                                    double q = double.tryParse(ctrl.text) ?? 0;
+                                                    ctrl.text = (q + 1).toStringAsFixed(0);
+                                                    setDState(() {});
+                                                  },
+                                                ),
+                                                const SizedBox(width: 8),
+                                                DropdownButton<String>(
+                                                  value: commonUoms.contains(selectedUom) ? selectedUom : commonUoms.first,
+                                                  items: commonUoms.map((u) => DropdownMenuItem(value: u, child: Text(u, style: const TextStyle(fontSize: 12)))).toList(),
+                                                  onChanged: (v) => setDState(() => uomMap[item.id] = v!),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(height: 6),
+                                        TextField(
+                                          controller: remCtrl,
+                                          style: const TextStyle(fontSize: 12),
+                                          decoration: const InputDecoration(
+                                            isDense: true,
+                                            labelText: 'Item Note / Reason (Optional)',
+                                            hintText: 'Enter item note',
+                                            contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                          ),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                );
+                              },
+                            ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        border: const Border(top: BorderSide(color: Colors.black12)),
+                        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.06), blurRadius: 4, offset: const Offset(0, -2))],
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            'Total Selected: $selectedCount Item(s)',
+                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF0B2545)),
+                          ),
+                          Row(
+                            children: [
+                              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+                              const SizedBox(width: 6),
+                              ElevatedButton(
+                                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFF25F22), foregroundColor: Colors.white),
+                                onPressed: () {
+                                  final List<JpReqLine> lines = [];
+                                  for (var item in catalog) {
+                                    if (chk[item.id] == true) {
+                                      double q = double.tryParse(qCtrls[item.id]?.text ?? '0') ?? 0;
+                                      double issued = issuedMap[item.id] ?? 0.0;
+                                      if (q < issued) q = issued;
+                                      if (q > 0) {
+                                        lines.add(JpReqLine(
+                                          itemId: item.id,
+                                          itemName: item.name,
+                                          uom: uomMap[item.id] ?? item.uom,
+                                          reqQty: q,
+                                          issuedQty: issued,
+                                          itemRemarks: remCtrls[item.id]?.text.trim() ?? '',
+                                        ));
+                                      }
+                                    }
+                                  }
+                                  if (lines.isEmpty) {
+                                    ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(content: Text('Please select at least 1 item.')));
+                                    return;
+                                  }
+                                  setState(() {
+                                    if (isEdit) {
+                                      existingReq.requiredByDate = needDate;
+                                      existingReq.items = lines;
+                                      existingReq.isEdited = true;
+                                      existingReq.lastEditedAt = DateFormat('hh:mm a').format(DateTime.now());
+                                      bool allFull = lines.every((l) => l.issuedQty >= l.reqQty);
+                                      bool anyIssued = lines.any((l) => l.issuedQty > 0);
+                                      existingReq.status = allFull ? 'Issued' : (anyIssued ? 'Partial' : 'Pending');
+                                      existingReq.updatedAt = DateTime.now().toIso8601String();
+                                    } else {
+                                      jpRequisitions.add(JpRequisition(
+                                        id: const Uuid().v4(),
+                                        reqNo: 'JPREQ-${DateFormat('yyMMdd').format(DateTime.now())}-${jpRequisitions.length + 1}',
+                                        jpName: _loggedJpName,
+                                        requestDate: reqDate,
+                                        requiredByDate: needDate,
+                                        items: lines,
+                                        updatedAt: DateTime.now().toIso8601String(),
+                                      ));
+                                    }
+                                  });
+                                  _saveData();
+                                  _syncWithCloud(silent: false);
+                                  Navigator.pop(ctx);
+                                },
+                                child: Text(isEdit ? 'Save ($selectedCount)' : 'Send to Store ($selectedCount)'),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            ],
-          );
-        },
+            );
+          },
+        ),
       ),
     );
   }
