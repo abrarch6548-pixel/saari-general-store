@@ -3448,19 +3448,30 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
     _saveData();
     _syncWithCloud(silent: true);
   }
-
-  void _openJpDetailProfileScreen(JpProfile jp) {
+void _openJpDetailProfileScreen(JpProfile jp) {
     String fromDate = '';
     String toDate = '';
     String searchTxt = '';
+    bool onlyReturnables = false;
 
     Navigator.push(
       context,
       MaterialPageRoute(
         builder: (context) => StatefulBuilder(
           builder: (ctx, setPState) {
+            final now = DateTime.now();
+            final pendingReturnables = transactions
+                .where((t) => t.jpName == jp.name && t.isReturnable && !t.isReturned && t.type == 'ISSUE')
+                .toList()
+              ..sort((a, b) {
+                final da = DateTime.tryParse(a.returnDueDate) ?? DateTime(2099);
+                final db = DateTime.tryParse(b.returnDueDate) ?? DateTime(2099);
+                return da.compareTo(db);
+              });
+
             final filteredTx = transactions.where((t) {
               if (t.jpName != jp.name) return false;
+              if (onlyReturnables && !t.isReturnable) return false;
               if (fromDate.isNotEmpty && t.date.compareTo(fromDate) < 0) return false;
               if (toDate.isNotEmpty && t.date.compareTo(toDate) > 0) return false;
               if (searchTxt.trim().isNotEmpty) {
@@ -3534,75 +3545,189 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                           ],
                         ),
                         const SizedBox(height: 6),
-                        TextField(decoration: const InputDecoration(prefixIcon: Icon(Icons.search, size: 16), hintText: 'Search by item name, serial no, or remarks...'), onChanged: (v) => setPState(() => searchTxt = v)),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: TextField(
+                                decoration: const InputDecoration(prefixIcon: Icon(Icons.search, size: 16), hintText: 'Search by item name, serial no, or remarks...'),
+                                onChanged: (v) => setPState(() => searchTxt = v),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            FilterChip(
+                              label: Text('Returnable (${pendingReturnables.length})', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                              selected: onlyReturnables,
+                              selectedColor: Colors.teal.shade100,
+                              onSelected: (v) => setPState(() => onlyReturnables = v),
+                            ),
+                          ],
+                        ),
                       ],
                     ),
                   ),
-                  if (summaryList.isNotEmpty)
-                    Card(
-                      margin: const EdgeInsets.fromLTRB(8, 6, 8, 2),
-                      color: const Color(0xFFEBF5FF),
-                      child: ExpansionTile(
-                        initiallyExpanded: true,
-                        title: Text('Total Summary (${summaryList.length} Items | ${filteredTx.length} Records)', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0B2545))),
-                        children: [
-                          ...summaryList.map((s) {
-                            final issued = s['issued'] as double;
-                            final returned = s['returned'] as double;
-                            return Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-                              child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Expanded(child: Text('${s['itemName']}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12))), Text('Issued: ${_fmtQty(issued)}  |  Ret: ${_fmtQty(returned)}  |  Net: ${_fmtQty(issued - returned)} ${s['uom']}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF0B2545)))]),
-                            );
-                          }),
-                          Padding(
-                            padding: const EdgeInsets.all(8.0),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.end,
-                              children: [
-                                ElevatedButton.icon(style: ElevatedButton.styleFrom(backgroundColor: Colors.green, foregroundColor: Colors.white), icon: const Icon(Icons.table_chart, size: 14), label: const Text('Export Excel (.xlsx)', style: TextStyle(fontSize: 11)), onPressed: () => _exportJpLedgerDoc(jp, filteredTx, summaryList, fromDate, toDate, isPdf: false)),
-                                const SizedBox(width: 8),
-                                ElevatedButton.icon(style: ElevatedButton.styleFrom(backgroundColor: Colors.red, foregroundColor: Colors.white), icon: const Icon(Icons.picture_as_pdf, size: 14), label: const Text('Export PDF', style: TextStyle(fontSize: 11)), onPressed: () => _exportJpLedgerDoc(jp, filteredTx, summaryList, fromDate, toDate, isPdf: true)),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
                   Expanded(
-                    child: filteredTx.isEmpty
-                        ? const Center(child: Text('No material records found for this filter.'))
-                        : ListView.builder(
-                            padding: const EdgeInsets.all(8),
-                            itemCount: filteredTx.length,
-                            itemBuilder: (ctx, idx) {
-                              final t = filteredTx[filteredTx.length - 1 - idx];
-                              int dateIdx = uniqueDates.indexOf(t.date);
-                              Color dateBg = dateBgPalette[dateIdx % dateBgPalette.length];
-                              Color dateBorder = dateBorderPalette[dateIdx % dateBorderPalette.length];
-
+                    child: ListView(
+                      padding: const EdgeInsets.all(8),
+                      children: [
+                        // RETURNABLE ITEMS SECTION WITH EXTEND DATE & RETURN BUTTONS
+                        Container(
+                          margin: const EdgeInsets.only(bottom: 8),
+                          decoration: BoxDecoration(
+                            color: pendingReturnables.isEmpty ? Colors.grey.shade50 : const Color(0xFFF0FDFA),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: pendingReturnables.isEmpty ? Colors.black12 : Colors.teal, width: 1.4),
+                          ),
+                          child: ExpansionTile(
+                            initiallyExpanded: pendingReturnables.isNotEmpty,
+                            leading: Icon(Icons.assignment_return, color: pendingReturnables.isEmpty ? Colors.grey : Colors.teal),
+                            title: Text(
+                              'Returnable Items Pending (${pendingReturnables.length})',
+                              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: pendingReturnables.isEmpty ? Colors.black54 : Colors.teal.shade900),
+                            ),
+                            subtitle: Text(
+                              pendingReturnables.isEmpty
+                                  ? 'No pending returnable items with ${jp.name}'
+                                  : 'Tap "Extend Date" to change due date or "Return" when received back',
+                              style: const TextStyle(fontSize: 10),
+                            ),
+                            children: pendingReturnables.map((t) {
+                              final isOverdue = (DateTime.tryParse(t.returnDueDate)?.isBefore(now) ?? false);
                               return Container(
-                                margin: const EdgeInsets.only(bottom: 6),
-                                decoration: _cardTouchStyle(t.id, defaultBg: dateBg, defaultBorder: dateBorder),
-                                child: ListTile(
-                                  onTap: () => _toggleTouch(t.id),
-                                  title: Text('${t.itemName} - ${_fmtQty(t.qty)} ${t.uom}${t.serialNo.isNotEmpty ? " (Sr: ${t.serialNo})" : ""}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
-                                  subtitle: Text('Date: ${_fmtPrettyDate(t.date)} | ${t.type} ${t.isReturnable ? (t.isReturned ? "[Returned]" : "[Due: ${_fmtPrettyDate(t.returnDueDate)}]") : ""}${t.remarks.isNotEmpty ? "\nRemarks: ${t.remarks}" : ""}', style: const TextStyle(fontSize: 11)),
-                                  trailing: Wrap(
-                                    spacing: 2,
-                                    crossAxisAlignment: WrapCrossAlignment.center,
-                                    children: [
-                                      if (t.isReturnable && !t.isReturned && t.type == 'ISSUE') ...[
-                                        IconButton(icon: const Icon(Icons.event_repeat, size: 18, color: Colors.deepPurple), tooltip: 'Extend Return Date', onPressed: () => _openExtendDueDateDialog(t, () => setPState(() {}))),
-                                        ElevatedButton(onPressed: () => _markItemReturned(t, () => setPState(() {})), child: const Text('Return', style: TextStyle(fontSize: 10))),
+                                margin: const EdgeInsets.fromLTRB(8, 0, 8, 6),
+                                padding: const EdgeInsets.all(8),
+                                decoration: BoxDecoration(
+                                  color: isOverdue ? Colors.red.shade50 : Colors.white,
+                                  borderRadius: BorderRadius.circular(6),
+                                  border: Border.all(color: isOverdue ? Colors.red : Colors.teal.shade200),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        Expanded(
+                                          child: Text(
+                                            '${t.itemName} (${_fmtQty(t.qty)} ${t.uom})${t.serialNo.isNotEmpty ? " [Sr: ${t.serialNo}]" : ""}',
+                                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+                                          ),
+                                        ),
+                                        if (isOverdue)
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                            decoration: BoxDecoration(color: Colors.red, borderRadius: BorderRadius.circular(4)),
+                                            child: const Text('OVERDUE', style: TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold)),
+                                          ),
                                       ],
-                                      IconButton(icon: const Icon(Icons.edit, size: 17, color: Colors.blue), tooltip: 'Edit Entry', onPressed: () => _openEditTxDialog(t, () => setPState(() {}))),
-                                      IconButton(icon: const Icon(Icons.delete, size: 17, color: Colors.red), tooltip: 'Delete Entry', onPressed: () => _deleteTx(t, () => setPState(() {}))),
+                                    ),
+                                    const SizedBox(height: 3),
+                                    Text(
+                                      'Issued: ${_fmtPrettyDate(t.date)}  |  Return Due: ${_fmtPrettyDate(t.returnDueDate)}',
+                                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: isOverdue ? Colors.red.shade800 : Colors.black87),
+                                    ),
+                                    const SizedBox(height: 6),
+                                    Wrap(
+                                      spacing: 8,
+                                      runSpacing: 4,
+                                      children: [
+                                        OutlinedButton.icon(
+                                          icon: const Icon(Icons.event_repeat, size: 15, color: Colors.deepPurple),
+                                          label: const Text('Extend Date', style: TextStyle(fontSize: 11, color: Colors.deepPurple, fontWeight: FontWeight.bold)),
+                                          onPressed: () => _openExtendDueDateDialog(t, () => setPState(() {})),
+                                        ),
+                                        ElevatedButton.icon(
+                                          style: ElevatedButton.styleFrom(backgroundColor: isOverdue ? Colors.red : Colors.teal, foregroundColor: Colors.white),
+                                          icon: const Icon(Icons.check_circle, size: 15),
+                                          label: const Text('Mark Returned', style: TextStyle(fontSize: 11)),
+                                          onPressed: () => _markItemReturned(t, () => setPState(() {})),
+                                        ),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                              );
+                            }).toList(),
+                          ),
+                        ),
+
+                        // TOTAL SUMMARY CARD
+                        if (summaryList.isNotEmpty)
+                          Card(
+                            margin: const EdgeInsets.only(bottom: 8),
+                            color: const Color(0xFFEBF5FF),
+                            child: ExpansionTile(
+                              initiallyExpanded: false,
+                              title: Text('Total Summary (${summaryList.length} Items | ${filteredTx.length} Records)', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0B2545))),
+                              children: [
+                                ...summaryList.map((s) {
+                                  final issued = s['issued'] as double;
+                                  final returned = s['returned'] as double;
+                                  return Padding(
+                                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                                    child: Row(
+                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        Expanded(child: Text('${s['itemName']}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
+                                        Text('Issued: ${_fmtQty(issued)}  |  Ret: ${_fmtQty(returned)}  |  Net: ${_fmtQty(issued - returned)} ${s['uom']}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF0B2545))),
+                                      ],
+                                    ),
+                                  );
+                                }),
+                                Padding(
+                                  padding: const EdgeInsets.all(8.0),
+                                  child: Row(
+                                    mainAxisAlignment: MainAxisAlignment.end,
+                                    children: [
+                                      ElevatedButton.icon(style: ElevatedButton.styleFrom(backgroundColor: Colors.green, foregroundColor: Colors.white), icon: const Icon(Icons.table_chart, size: 14), label: const Text('Export Excel (.xlsx)', style: TextStyle(fontSize: 11)), onPressed: () => _exportJpLedgerDoc(jp, filteredTx, summaryList, fromDate, toDate, isPdf: false)),
+                                      const SizedBox(width: 8),
+                                      ElevatedButton.icon(style: ElevatedButton.styleFrom(backgroundColor: Colors.red, foregroundColor: Colors.white), icon: const Icon(Icons.picture_as_pdf, size: 14), label: const Text('Export PDF', style: TextStyle(fontSize: 11)), onPressed: () => _exportJpLedgerDoc(jp, filteredTx, summaryList, fromDate, toDate, isPdf: true)),
                                     ],
                                   ),
                                 ),
-                              );
-                            },
+                              ],
+                            ),
                           ),
+
+                        // DETAILED LEDGER RECORDS
+                        if (filteredTx.isEmpty)
+                          const Padding(
+                            padding: EdgeInsets.all(24),
+                            child: Center(child: Text('No material records found for this filter.')),
+                          )
+                        else
+                          ...filteredTx.reversed.map((t) {
+                            int dateIdx = uniqueDates.indexOf(t.date);
+                            Color dateBg = dateBgPalette[dateIdx % dateBgPalette.length];
+                            Color dateBorder = dateBorderPalette[dateIdx % dateBorderPalette.length];
+
+                            return Container(
+                              margin: const EdgeInsets.only(bottom: 6),
+                              decoration: _cardTouchStyle(t.id, defaultBg: dateBg, defaultBorder: dateBorder),
+                              child: ListTile(
+                                onTap: () => _toggleTouch(t.id),
+                                title: Text('${t.itemName} - ${_fmtQty(t.qty)} ${t.uom}${t.serialNo.isNotEmpty ? " (Sr: ${t.serialNo})" : ""}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                                subtitle: Text(
+                                  'Date: ${_fmtPrettyDate(t.date)} | ${t.type} ${t.isReturnable ? (t.isReturned ? "[Returned]" : "[Due: ${_fmtPrettyDate(t.returnDueDate)}]") : ""}'
+                                  '${t.remarks.isNotEmpty ? "\nRemarks: ${t.remarks}" : ""}',
+                                  style: const TextStyle(fontSize: 11),
+                                ),
+                                trailing: Wrap(
+                                  spacing: 2,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [
+                                    if (t.isReturnable && !t.isReturned && t.type == 'ISSUE') ...[
+                                      IconButton(icon: const Icon(Icons.event_repeat, size: 18, color: Colors.deepPurple), tooltip: 'Extend Return Date', onPressed: () => _openExtendDueDateDialog(t, () => setPState(() {}))),
+                                      ElevatedButton(onPressed: () => _markItemReturned(t, () => setPState(() {})), child: const Text('Return', style: TextStyle(fontSize: 10))),
+                                    ],
+                                    IconButton(icon: const Icon(Icons.edit, size: 17, color: Colors.blue), tooltip: 'Edit Entry', onPressed: () => _openEditTxDialog(t, () => setPState(() {}))),
+                                    IconButton(icon: const Icon(Icons.delete, size: 17, color: Colors.red), tooltip: 'Delete Entry', onPressed: () => _deleteTx(t, () => setPState(() {}))),
+                                  ],
+                                ),
+                              ),
+                            );
+                          }),
+                      ],
+                    ),
                   ),
                 ],
               ),
@@ -3612,7 +3737,6 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
       ),
     );
   }
-
   Future<void> _exportJpLedgerDoc(JpProfile jp, List<StoreTx> list, List<Map<String, dynamic>> summaryList, String fromDate, String toDate, {required bool isPdf}) async {
     final dir = await _promptFolderSelection();
     if (dir == null) return;
