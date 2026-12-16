@@ -492,6 +492,8 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
   String _storePassword = '1234';
   String _managementPin = '5555';
   String _recoveryKey = 'SAARI-9999';
+  String _securityUpdatedAt = '';
+  bool _hasSyncedOnce = false;
   String _firebaseUrl = _defaultFirebaseUrl;
   String _cloudStoreId = _defaultCloudStoreId;
 
@@ -651,6 +653,11 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
           if (data['recoveryKey'] != null && data['recoveryKey'].toString().trim().isNotEmpty) {
             _recoveryKey = data['recoveryKey'].toString();
           }
+          _securityUpdatedAt = data['securityUpdatedAt']?.toString() ?? '';
+          _hasSyncedOnce = data['hasSyncedOnce'] == true;
+          if (_securityUpdatedAt.isEmpty && (_storePassword != '1234' || _managementPin != '5555' || _recoveryKey != 'SAARI-9999')) {
+            _securityUpdatedAt = DateTime.now().toIso8601String();
+          }
 
           final savedUrl = data['firebaseUrl']?.toString().trim() ?? '';
           _firebaseUrl = savedUrl.isNotEmpty ? savedUrl : _defaultFirebaseUrl;
@@ -664,7 +671,6 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
           requisitions.removeWhere((r) => deletedReqIds.contains(r.id));
           jpRequisitions.removeWhere((q) => deletedJpReqIds.contains(q.id));
 
-          // Restore JP auto-login session if saved locally on this device
           _rememberedJpName = data['rememberedJpName']?.toString() ?? '';
           _rememberedJpUsername = data['rememberedJpUsername']?.toString() ?? '';
           if (_rememberedJpUsername.trim().isNotEmpty) {
@@ -719,6 +725,8 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
         'storePassword': _storePassword,
         'managementPin': _managementPin,
         'recoveryKey': _recoveryKey,
+        'securityUpdatedAt': _securityUpdatedAt,
+        'hasSyncedOnce': _hasSyncedOnce,
         'firebaseUrl': _firebaseUrl,
         'cloudStoreId': _cloudStoreId,
         'rememberedJpName': _rememberedJpName,
@@ -1259,7 +1267,20 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
               requisitions = localReq.values.toList();
               jpRequisitions = localJpReq.values.toList();
 
-              // Keep remembered JP name synced if Store Keeper renamed or deleted it
+              final remoteSecTime = decoded['securityUpdatedAt']?.toString() ?? '';
+              if (remoteSecTime.isNotEmpty && _isRemoteNewer(remoteSecTime, _securityUpdatedAt)) {
+                if (decoded['storePassword'] != null && decoded['storePassword'].toString().trim().isNotEmpty) {
+                  _storePassword = decoded['storePassword'].toString().trim();
+                }
+                if (decoded['managementPin'] != null && decoded['managementPin'].toString().trim().isNotEmpty) {
+                  _managementPin = decoded['managementPin'].toString().trim();
+                }
+                if (decoded['recoveryKey'] != null && decoded['recoveryKey'].toString().trim().isNotEmpty) {
+                  _recoveryKey = decoded['recoveryKey'].toString().trim();
+                }
+                _securityUpdatedAt = remoteSecTime;
+              }
+
               if (_activeRole == 'JP' && _rememberedJpUsername.trim().isNotEmpty) {
                 final match = jpList.where((j) => j.username.trim().toLowerCase() == _rememberedJpUsername.trim().toLowerCase());
                 if (match.isNotEmpty) {
@@ -1293,6 +1314,10 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
               'deletedTxIds': deletedTxIds,
               'deletedReqIds': deletedReqIds,
               'deletedJpReqIds': deletedJpReqIds,
+              if (_securityUpdatedAt.isNotEmpty) 'storePassword': _storePassword,
+              if (_securityUpdatedAt.isNotEmpty) 'managementPin': _managementPin,
+              if (_securityUpdatedAt.isNotEmpty) 'recoveryKey': _recoveryKey,
+              if (_securityUpdatedAt.isNotEmpty) 'securityUpdatedAt': _securityUpdatedAt,
             }),
           )
           .timeout(const Duration(seconds: 20));
@@ -1301,6 +1326,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
         throw Exception('Upload failed (HTTP ${putRes.statusCode})');
       }
 
+      _hasSyncedOnce = true;
       await _saveData();
       _consecutiveFailures = 0;
       final nowFmt = DateFormat('hh:mm a').format(DateTime.now());
@@ -1473,7 +1499,23 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
     );
   }
 
+  Future<bool> _ensureSecuritySynced() async {
+    if (_firebaseUrl.trim().isEmpty) return true;
+    if (!_hasSyncedOnce || _securityUpdatedAt.isEmpty) {
+      await _syncWithCloud(silent: true);
+      if (!_hasSyncedOnce && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(backgroundColor: Colors.red, content: Text('Connect to Internet once to sync security password from server.')),
+        );
+        return false;
+      }
+    }
+    return true;
+  }
+
   Future<bool> _authenticateStoreKeeper() async {
+    if (!await _ensureSecuritySynced()) return false;
+    if (!mounted) return false;
     final pinCtrl = TextEditingController();
     String err = '';
     final res = await showDialog<bool>(
@@ -1544,10 +1586,14 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
               setDState(() => err = 'Please enter a new password.');
               return;
             }
-            setState(() => _storePassword = np);
+            setState(() {
+              _storePassword = np;
+              _securityUpdatedAt = DateTime.now().toIso8601String();
+            });
             _saveData();
+            _syncWithCloud(silent: true);
             Navigator.pop(ctx, true);
-            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(backgroundColor: Colors.green, content: Text('Store Keeper Password reset successfully!')));
+            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(backgroundColor: Colors.green, content: Text('Store Keeper Password reset & synced to Cloud!')));
           }
 
           return AlertDialog(
@@ -1557,22 +1603,9 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
               children: [
                 const Text('Verify using your Management PIN or Master Recovery Key to set a new Store Keeper password.', style: TextStyle(fontSize: 11, color: Colors.black54)),
                 const SizedBox(height: 10),
-                TextField(
-                  controller: verifyCtrl,
-                  autofocus: true,
-                  obscureText: true,
-                  textInputAction: TextInputAction.next,
-                  onSubmitted: (_) => FocusScope.of(context).nextFocus(),
-                  decoration: const InputDecoration(labelText: 'Management PIN or Master Recovery Key', hintText: 'Enter Management PIN or Recovery Key'),
-                ),
+                TextField(controller: verifyCtrl, autofocus: true, obscureText: true, textInputAction: TextInputAction.next, onSubmitted: (_) => FocusScope.of(context).nextFocus(), decoration: const InputDecoration(labelText: 'Management PIN or Master Recovery Key', hintText: 'Enter Management PIN or Recovery Key')),
                 const SizedBox(height: 8),
-                TextField(
-                  controller: newPassCtrl,
-                  obscureText: true,
-                  textInputAction: TextInputAction.done,
-                  onSubmitted: (_) => submitReset(),
-                  decoration: InputDecoration(labelText: 'New Store Keeper Password', hintText: 'Enter new password', errorText: err.isNotEmpty ? err : null),
-                ),
+                TextField(controller: newPassCtrl, obscureText: true, textInputAction: TextInputAction.done, onSubmitted: (_) => submitReset(), decoration: InputDecoration(labelText: 'New Store Keeper Password', hintText: 'Enter new password', errorText: err.isNotEmpty ? err : null)),
               ],
             ),
             actions: [
@@ -1639,7 +1672,9 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
     );
   }
 
-  void _openManagementLoginDialog() {
+  Future<void> _openManagementLoginDialog() async {
+    if (!await _ensureSecuritySynced()) return;
+    if (!mounted) return;
     final pinCtrl = TextEditingController();
     String err = '';
     showDialog(
@@ -1828,10 +1863,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                               Expanded(
                                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                                   Text(line.itemName, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
-                                  Text(
-                                    'Previous Balance: ${line.prevStock} ${line.uom}${shortQty > 0 ? " | Short/Pending: ${_fmtQty(shortQty)} ${line.uom}" : ""}',
-                                    style: TextStyle(fontSize: 10, color: shortQty > 0 ? Colors.red.shade700 : Colors.blueGrey),
-                                  ),
+                                  Text('Previous Balance: ${line.prevStock} ${line.uom}${shortQty > 0 ? " | Short/Pending: ${_fmtQty(shortQty)} ${line.uom}" : ""}', style: TextStyle(fontSize: 10, color: shortQty > 0 ? Colors.red.shade700 : Colors.blueGrey)),
                                 ]),
                               ),
                               Text('Req: ${_fmtQty(line.reqQty)} ${line.uom}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Color(0xFF0B2545))),
@@ -1858,21 +1890,14 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                       children: [
                                         Expanded(
-                                          child: Column(
-                                            crossAxisAlignment: CrossAxisAlignment.start,
-                                            children: [
-                                              Text('• ${s.itemName} (${_fmtQty(s.qty)} ${s.uom})${s.serialNo.isNotEmpty ? " [Sr: ${s.serialNo}]" : ""}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11)),
-                                              Text('Sent: ${_fmtPrettyDate(s.sentDate)} | Work/Purpose: ${s.purpose}${s.remarks.isNotEmpty ? " | Note: ${s.remarks}" : ""}', style: const TextStyle(fontSize: 10, color: Colors.black54)),
-                                            ],
-                                          ),
+                                          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                            Text('• ${s.itemName} (${_fmtQty(s.qty)} ${s.uom})${s.serialNo.isNotEmpty ? " [Sr: ${s.serialNo}]" : ""}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11)),
+                                            Text('Sent: ${_fmtPrettyDate(s.sentDate)} | Work/Purpose: ${s.purpose}${s.remarks.isNotEmpty ? " | Note: ${s.remarks}" : ""}', style: const TextStyle(fontSize: 10, color: Colors.black54)),
+                                          ]),
                                         ),
                                         s.isReturned
                                             ? Chip(label: Text('Returned (${_fmtPrettyDate(s.returnedDate)})', style: const TextStyle(fontSize: 9, color: Colors.green, fontWeight: FontWeight.bold)), backgroundColor: Colors.green.withOpacity(0.12))
-                                            : OutlinedButton.icon(
-                                                icon: const Icon(Icons.assignment_return, size: 13, color: Colors.teal),
-                                                label: const Text('Mark Returned', style: TextStyle(fontSize: 10, color: Colors.teal)),
-                                                onPressed: () => _markSentOutItemReturned(req, s),
-                                              ),
+                                            : OutlinedButton.icon(icon: const Icon(Icons.assignment_return, size: 13, color: Colors.teal), label: const Text('Mark Returned', style: TextStyle(fontSize: 10, color: Colors.teal)), onPressed: () => _markSentOutItemReturned(req, s)),
                                       ],
                                     ),
                                   )),
@@ -1896,13 +1921,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                                     child: Row(
                                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                       children: [
-                                        Expanded(
-                                          child: Text(
-                                            '• ${rl.itemName} (${_fmtQty(rl.qty)} ${rl.uom})${rl.serialNo.isNotEmpty ? " [Sr: ${rl.serialNo}]" : ""}\n'
-                                            '  Sent on ${_fmtPrettyDate(rl.sentDate)} for ${rl.purpose} (Ref: ${rl.sourceReqNo})',
-                                            style: const TextStyle(fontSize: 10),
-                                          ),
-                                        ),
+                                        Expanded(child: Text('• ${rl.itemName} (${_fmtQty(rl.qty)} ${rl.uom})${rl.serialNo.isNotEmpty ? " [Sr: ${rl.serialNo}]" : ""}\n  Sent on ${_fmtPrettyDate(rl.sentDate)} for ${rl.purpose} (Ref: ${rl.sourceReqNo})', style: const TextStyle(fontSize: 10))),
                                         Text(rl.isReturnedBack ? 'Returned' : 'Return Pending', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: rl.isReturnedBack ? Colors.green : Colors.deepOrange)),
                                       ],
                                     ),
@@ -2012,14 +2031,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                   children: [
                     SizedBox(width: 85, child: TextField(controller: qtyCtrl, keyboardType: const TextInputType.numberWithOptions(decimal: true), textAlign: TextAlign.center, decoration: const InputDecoration(labelText: 'Qty *'))),
                     const SizedBox(width: 8),
-                    Expanded(
-                      child: DropdownButtonFormField<String>(
-                        value: commonUoms.contains(selectedUom) ? selectedUom : commonUoms.first,
-                        decoration: const InputDecoration(labelText: 'UOM'),
-                        items: commonUoms.map((u) => DropdownMenuItem(value: u, child: Text(u, style: const TextStyle(fontSize: 12)))).toList(),
-                        onChanged: (v) => setSState(() => selectedUom = v!),
-                      ),
-                    ),
+                    Expanded(child: DropdownButtonFormField<String>(value: commonUoms.contains(selectedUom) ? selectedUom : commonUoms.first, decoration: const InputDecoration(labelText: 'UOM'), items: commonUoms.map((u) => DropdownMenuItem(value: u, child: Text(u, style: const TextStyle(fontSize: 12)))).toList(), onChanged: (v) => setSState(() => selectedUom = v!))),
                   ],
                 ),
                 const SizedBox(height: 8),
@@ -2029,14 +2041,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     Text('Sent Date: ${_fmtPrettyDate(sentDate)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
-                    TextButton.icon(
-                      icon: const Icon(Icons.calendar_today, size: 14),
-                      label: const Text('Change Date', style: TextStyle(fontSize: 11)),
-                      onPressed: () async {
-                        final d = await showDatePicker(context: sCtx, initialDate: DateTime.tryParse(sentDate) ?? DateTime.now(), firstDate: DateTime(2020), lastDate: DateTime(2035));
-                        if (d != null) setSState(() => sentDate = DateFormat('yyyy-MM-dd').format(d));
-                      },
-                    ),
+                    TextButton.icon(icon: const Icon(Icons.calendar_today, size: 14), label: const Text('Change Date', style: TextStyle(fontSize: 11)), onPressed: () async { final d = await showDatePicker(context: sCtx, initialDate: DateTime.tryParse(sentDate) ?? DateTime.now(), firstDate: DateTime(2020), lastDate: DateTime(2035)); if (d != null) setSState(() => sentDate = DateFormat('yyyy-MM-dd').format(d)); }),
                   ],
                 ),
                 const SizedBox(height: 4),
@@ -2124,9 +2129,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                 backgroundColor: const Color(0xFF0B2545),
                 foregroundColor: Colors.white,
                 title: Text(isEdit ? 'Edit Central Requisition' : 'New Central Requisition', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
-                actions: [
-                  Center(child: Container(margin: const EdgeInsets.only(right: 12), padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5), decoration: BoxDecoration(color: const Color(0xFFF25F22), borderRadius: BorderRadius.circular(16)), child: Text('Req: $selectedCount | Out: ${currentSentItems.length} | Ret: ${currentReturnRequests.length}', style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold)))),
-                ],
+                actions: [Center(child: Container(margin: const EdgeInsets.only(right: 12), padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5), decoration: BoxDecoration(color: const Color(0xFFF25F22), borderRadius: BorderRadius.circular(16)), child: Text('Req: $selectedCount | Out: ${currentSentItems.length} | Ret: ${currentReturnRequests.length}', style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold))))],
               ),
               body: SafeArea(
                 child: Column(
@@ -2280,15 +2283,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                                           visualDensity: VisualDensity.compact,
                                           title: Text('${p['itemName']} (Pending: ${_fmtQty(pend)} ${p['uom']})', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
                                           subtitle: Text('Req: ${p['reqQty']} | Rec: ${p['receivedQty']} | Ref: ${p['lastReqNo']}', style: const TextStyle(fontSize: 10)),
-                                          trailing: OutlinedButton(
-                                            onPressed: () {
-                                              setDState(() {
-                                                checkedMap[id] = true;
-                                                reqQtyCtrls.putIfAbsent(id, () => TextEditingController()).text = pend.toStringAsFixed(pend % 1 == 0 ? 0 : 1);
-                                              });
-                                            },
-                                            child: Text(isAdded ? 'Added' : '+ Add', style: TextStyle(fontSize: 10, color: isAdded ? Colors.green : const Color(0xFF0B2545))),
-                                          ),
+                                          trailing: OutlinedButton(onPressed: () { setDState(() { checkedMap[id] = true; reqQtyCtrls.putIfAbsent(id, () => TextEditingController()).text = pend.toStringAsFixed(pend % 1 == 0 ? 0 : 1); }); }, child: Text(isAdded ? 'Added' : '+ Add', style: TextStyle(fontSize: 10, color: isAdded ? Colors.green : const Color(0xFF0B2545)))),
                                         );
                                       },
                                     ),
@@ -2329,14 +2324,11 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                                           children: [
                                             Checkbox(value: isChecked, onChanged: (v) => setDState(() => checkedMap[item.id] = v ?? false)),
                                             Expanded(
-                                              child: Column(
-                                                crossAxisAlignment: CrossAxisAlignment.start,
-                                                children: [
-                                                  Text(item.name, style: TextStyle(fontWeight: isChecked ? FontWeight.bold : FontWeight.w500, fontSize: 13)),
-                                                  Text('${item.category} | UOM: ${item.uom}', style: const TextStyle(fontSize: 10, color: Colors.black54)),
-                                                  if (prevPend != null) Text('Previous Short/Pending: ${prevPend['pendingQty']} ${prevPend['uom']} (${prevPend['lastReqNo']})', style: const TextStyle(fontSize: 10, color: Colors.red, fontWeight: FontWeight.bold)),
-                                                ],
-                                              ),
+                                              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                                Text(item.name, style: TextStyle(fontWeight: isChecked ? FontWeight.bold : FontWeight.w500, fontSize: 13)),
+                                                Text('${item.category} | UOM: ${item.uom}', style: const TextStyle(fontSize: 10, color: Colors.black54)),
+                                                if (prevPend != null) Text('Previous Short/Pending: ${prevPend['pendingQty']} ${prevPend['uom']} (${prevPend['lastReqNo']})', style: const TextStyle(fontSize: 10, color: Colors.red, fontWeight: FontWeight.bold)),
+                                              ]),
                                             ),
                                           ],
                                         ),
@@ -2350,35 +2342,11 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                                             child: Row(
                                               children: [
                                                 const Text('Req Qty: ', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF0B2545))),
-                                                IconButton(
-                                                  constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-                                                  padding: EdgeInsets.zero,
-                                                  icon: const Icon(Icons.remove_circle, size: 22, color: Colors.red),
-                                                  onPressed: () {
-                                                    double q = double.tryParse(reqCtrl.text) ?? 1;
-                                                    if (q > 1) {
-                                                      reqCtrl.text = (q - 1).toStringAsFixed(0);
-                                                      setDState(() {});
-                                                    }
-                                                  },
-                                                ),
+                                                IconButton(constraints: const BoxConstraints(minWidth: 36, minHeight: 36), padding: EdgeInsets.zero, icon: const Icon(Icons.remove_circle, size: 22, color: Colors.red), onPressed: () { double q = double.tryParse(reqCtrl.text) ?? 1; if (q > 1) { reqCtrl.text = (q - 1).toStringAsFixed(0); setDState(() {}); } }),
                                                 SizedBox(width: 78, child: TextField(controller: reqCtrl, keyboardType: const TextInputType.numberWithOptions(decimal: true), textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14), decoration: const InputDecoration(isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 6, vertical: 8)))),
-                                                IconButton(
-                                                  constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-                                                  padding: EdgeInsets.zero,
-                                                  icon: const Icon(Icons.add_circle, size: 22, color: Colors.green),
-                                                  onPressed: () {
-                                                    double q = double.tryParse(reqCtrl.text) ?? 0;
-                                                    reqCtrl.text = (q + 1).toStringAsFixed(0);
-                                                    setDState(() {});
-                                                  },
-                                                ),
+                                                IconButton(constraints: const BoxConstraints(minWidth: 36, minHeight: 36), padding: EdgeInsets.zero, icon: const Icon(Icons.add_circle, size: 22, color: Colors.green), onPressed: () { double q = double.tryParse(reqCtrl.text) ?? 0; reqCtrl.text = (q + 1).toStringAsFixed(0); setDState(() {}); }),
                                                 const SizedBox(width: 8),
-                                                DropdownButton<String>(
-                                                  value: commonUoms.contains(selectedUom) ? selectedUom : commonUoms.first,
-                                                  items: commonUoms.map((u) => DropdownMenuItem(value: u, child: Text(u, style: const TextStyle(fontSize: 12)))).toList(),
-                                                  onChanged: (v) => setDState(() => uomMap[item.id] = v!),
-                                                ),
+                                                DropdownButton<String>(value: commonUoms.contains(selectedUom) ? selectedUom : commonUoms.first, items: commonUoms.map((u) => DropdownMenuItem(value: u, child: Text(u, style: const TextStyle(fontSize: 12)))).toList(), onChanged: (v) => setDState(() => uomMap[item.id] = v!)),
                                               ],
                                             ),
                                           ),
@@ -2386,14 +2354,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                                         const SizedBox(height: 4),
                                         Padding(
                                           padding: const EdgeInsets.only(left: 12, bottom: 2),
-                                          child: Row(
-                                            children: [
-                                              const Text('Previous Store Balance: ', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-                                              SizedBox(width: 82, child: TextField(controller: prevCtrl, keyboardType: const TextInputType.numberWithOptions(decimal: true), textAlign: TextAlign.center, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Colors.blue), decoration: const InputDecoration(isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 6, vertical: 7)))),
-                                              const SizedBox(width: 6),
-                                              Text(selectedUom, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-                                            ],
-                                          ),
+                                          child: Row(children: [const Text('Previous Store Balance: ', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)), SizedBox(width: 82, child: TextField(controller: prevCtrl, keyboardType: const TextInputType.numberWithOptions(decimal: true), textAlign: TextAlign.center, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Colors.blue), decoration: const InputDecoration(isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 6, vertical: 7)))), const SizedBox(width: 6), Text(selectedUom, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold))]),
                                         ),
                                       ],
                                     ],
@@ -2445,17 +2406,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                                           existingReq.returnRequests = currentReturnRequests;
                                           existingReq.updatedAt = DateTime.now().toIso8601String();
                                         } else {
-                                          requisitions.add(MaterialRequisition(
-                                            id: const Uuid().v4(),
-                                            reqNo: 'REQ-${DateFormat('yyMMdd').format(DateTime.now())}-${requisitions.length + 1}',
-                                            date: reqDate,
-                                            targetStore: targetCtrl.text.trim(),
-                                            remarks: remarksCtrl.text.trim(),
-                                            items: lines,
-                                            sentItems: currentSentItems,
-                                            returnRequests: currentReturnRequests,
-                                            updatedAt: DateTime.now().toIso8601String(),
-                                          ));
+                                          requisitions.add(MaterialRequisition(id: const Uuid().v4(), reqNo: 'REQ-${DateFormat('yyMMdd').format(DateTime.now())}-${requisitions.length + 1}', date: reqDate, targetStore: targetCtrl.text.trim(), remarks: remarksCtrl.text.trim(), items: lines, sentItems: currentSentItems, returnRequests: currentReturnRequests, updatedAt: DateTime.now().toIso8601String()));
                                         }
                                       });
                                       _saveData();
@@ -2494,9 +2445,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
               backgroundColor: const Color(0xFF0B2545),
               foregroundColor: Colors.white,
               title: Text('Receive Goods - ${req.reqNo}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
-              actions: [
-                Center(child: Container(margin: const EdgeInsets.only(right: 12), padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5), decoration: BoxDecoration(color: const Color(0xFFF25F22), borderRadius: BorderRadius.circular(16)), child: Text('Items: ${req.items.length}', style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold)))),
-              ],
+              actions: [Center(child: Container(margin: const EdgeInsets.only(right: 12), padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5), decoration: BoxDecoration(color: const Color(0xFFF25F22), borderRadius: BorderRadius.circular(16)), child: Text('Items: ${req.items.length}', style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold))))],
             ),
             body: SafeArea(
               child: Column(
@@ -2522,29 +2471,9 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                                 Row(
                                   children: [
                                     const Text('Received Qty: ', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
-                                    IconButton(
-                                      constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-                                      padding: EdgeInsets.zero,
-                                      icon: const Icon(Icons.remove_circle, size: 22, color: Colors.red),
-                                      onPressed: () {
-                                        double cur = double.tryParse(ctrl.text) ?? 0;
-                                        if (cur > 0) {
-                                          ctrl.text = (cur - 1).toStringAsFixed(0);
-                                          setDState(() {});
-                                        }
-                                      },
-                                    ),
+                                    IconButton(constraints: const BoxConstraints(minWidth: 36, minHeight: 36), padding: EdgeInsets.zero, icon: const Icon(Icons.remove_circle, size: 22, color: Colors.red), onPressed: () { double cur = double.tryParse(ctrl.text) ?? 0; if (cur > 0) { ctrl.text = (cur - 1).toStringAsFixed(0); setDState(() {}); } }),
                                     SizedBox(width: 78, child: TextField(controller: ctrl, keyboardType: const TextInputType.numberWithOptions(decimal: true), textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14), decoration: const InputDecoration(isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 6, vertical: 8)))),
-                                    IconButton(
-                                      constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-                                      padding: EdgeInsets.zero,
-                                      icon: const Icon(Icons.add_circle, size: 22, color: Colors.green),
-                                      onPressed: () {
-                                        double cur = double.tryParse(ctrl.text) ?? 0;
-                                        ctrl.text = (cur + 1).toStringAsFixed(0);
-                                        setDState(() {});
-                                      },
-                                    ),
+                                    IconButton(constraints: const BoxConstraints(minWidth: 36, minHeight: 36), padding: EdgeInsets.zero, icon: const Icon(Icons.add_circle, size: 22, color: Colors.green), onPressed: () { double cur = double.tryParse(ctrl.text) ?? 0; ctrl.text = (cur + 1).toStringAsFixed(0); setDState(() {}); }),
                                     const SizedBox(width: 6),
                                     Text(line.uom, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
                                   ],
@@ -2558,12 +2487,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                           ...req.returnRequests.map((rl) => Container(
                                 margin: const EdgeInsets.only(bottom: 6),
                                 decoration: BoxDecoration(color: const Color(0xFFECFDF5), borderRadius: BorderRadius.circular(8), border: Border.all(color: Colors.teal)),
-                                child: CheckboxListTile(
-                                  value: retBackMap[rl.sentItemId] ?? false,
-                                  onChanged: (v) => setDState(() => retBackMap[rl.sentItemId] = v ?? false),
-                                  title: Text('${rl.itemName} (${_fmtQty(rl.qty)} ${rl.uom})${rl.serialNo.isNotEmpty ? " [Sr: ${rl.serialNo}]" : ""}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
-                                  subtitle: Text('Sent on ${_fmtPrettyDate(rl.sentDate)} for ${rl.purpose} (${rl.sourceReqNo})', style: const TextStyle(fontSize: 11)),
-                                ),
+                                child: CheckboxListTile(value: retBackMap[rl.sentItemId] ?? false, onChanged: (v) => setDState(() => retBackMap[rl.sentItemId] = v ?? false), title: Text('${rl.itemName} (${_fmtQty(rl.qty)} ${rl.uom})${rl.serialNo.isNotEmpty ? " [Sr: ${rl.serialNo}]" : ""}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)), subtitle: Text('Sent on ${_fmtPrettyDate(rl.sentDate)} for ${rl.purpose} (${rl.sourceReqNo})', style: const TextStyle(fontSize: 11))),
                               )),
                         ],
                       ],
@@ -2661,13 +2585,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
         final statusStr = _calcCentralLineStatus(req, l);
         rows.add(['${i + 1}', reqDatePretty, l.itemName.toUpperCase(), '${_fmtQty(l.reqQty)} ${l.uom}', l.receivedQty > 0 ? '${_fmtQty(l.receivedQty)} ${l.uom}' : '', recDate, statusStr]);
       }
-      sections.add(_ExportSection(
-        title: req.sentItems.isEmpty && req.returnRequests.isEmpty ? '' : 'MATERIAL REQUISITION ITEMS',
-        headers: const ['Sr. No.', 'Requesting Date', 'Item Name', 'Required Qty', 'Receiving Qty', 'Receiving Date', 'Status'],
-        rows: rows,
-        colWidths: const [9, 16, 42, 16, 16, 16, 18],
-        leftAlignCols: const {2},
-      ));
+      sections.add(_ExportSection(title: req.sentItems.isEmpty && req.returnRequests.isEmpty ? '' : 'MATERIAL REQUISITION ITEMS', headers: const ['Sr. No.', 'Requesting Date', 'Item Name', 'Required Qty', 'Receiving Qty', 'Receiving Date', 'Status'], rows: rows, colWidths: const [9, 16, 42, 16, 16, 16, 18], leftAlignCols: const {2}));
     }
 
     if (req.sentItems.isNotEmpty) {
@@ -2676,13 +2594,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
         final s = req.sentItems[i];
         sentRows.add(['${i + 1}', _fmtPrettyDate(s.sentDate), '${s.itemName.toUpperCase()}${s.serialNo.isNotEmpty ? " (SR: ${s.serialNo})" : ""}', '${_fmtQty(s.qty)} ${s.uom}', s.purpose, s.remarks, s.isReturned ? 'Returned (${_fmtPrettyDate(s.returnedDate)})' : 'Pending Return']);
       }
-      sections.add(_ExportSection(
-        title: 'ITEMS / MACHINES SENT OUT WITH THIS REQUEST',
-        headers: const ['Sr. No.', 'Sent Date', 'Item / Machine Name', 'Sent Qty', 'Purpose / Work', 'Remarks', 'Status'],
-        rows: sentRows,
-        colWidths: const [9, 16, 42, 14, 22, 18, 18],
-        leftAlignCols: const {2, 4, 5},
-      ));
+      sections.add(_ExportSection(title: 'ITEMS / MACHINES SENT OUT WITH THIS REQUEST', headers: const ['Sr. No.', 'Sent Date', 'Item / Machine Name', 'Sent Qty', 'Purpose / Work', 'Remarks', 'Status'], rows: sentRows, colWidths: const [9, 16, 42, 14, 22, 18, 18], leftAlignCols: const {2, 4, 5}));
     }
 
     if (req.returnRequests.isNotEmpty) {
@@ -2691,13 +2603,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
         final rl = req.returnRequests[i];
         retRows.add(['${i + 1}', _fmtPrettyDate(rl.sentDate), '${rl.itemName.toUpperCase()}${rl.serialNo.isNotEmpty ? " (SR: ${rl.serialNo})" : ""}', '${_fmtQty(rl.qty)} ${rl.uom}', rl.purpose, rl.sourceReqNo, rl.isReturnedBack ? 'Returned' : 'Please Return']);
       }
-      sections.add(_ExportSection(
-        title: 'RETURN REQUESTED (PREVIOUSLY SENT ITEMS)',
-        headers: const ['Sr. No.', 'Sent Date', 'Item / Machine Name', 'Qty', 'Purpose / Work', 'Ref Req #', 'Status'],
-        rows: retRows,
-        colWidths: const [9, 16, 42, 14, 22, 18, 18],
-        leftAlignCols: const {2, 4},
-      ));
+      sections.add(_ExportSection(title: 'RETURN REQUESTED (PREVIOUSLY SENT ITEMS)', headers: const ['Sr. No.', 'Sent Date', 'Item / Machine Name', 'Qty', 'Purpose / Work', 'Ref Req #', 'Status'], rows: retRows, colWidths: const [9, 16, 42, 14, 22, 18, 18], leftAlignCols: const {2, 4}));
     }
 
     final title = 'SAARI GENERAL STORE - MATERIAL REQUISITION (${req.reqNo})';
@@ -2929,11 +2835,12 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
               itemCount: jpRequisitions.length,
               itemBuilder: (ctx, idx) {
                 final req = jpRequisitions[jpRequisitions.length - 1 - idx];
+                final isDirect = req.reqNo.startsWith('DIRECT-') || req.remarks == 'Direct Issue from Store';
                 Color stColor = req.status == 'Issued' ? Colors.green : (req.status == 'Partial' ? Colors.blue : Colors.orange);
 
                 return Container(
                   margin: const EdgeInsets.only(bottom: 8),
-                  decoration: _cardTouchStyle(req.id),
+                  decoration: _cardTouchStyle(req.id, defaultBg: isDirect ? const Color(0xFFF0F9FF) : null),
                   child: ExpansionTile(
                     onExpansionChanged: (_) => _toggleTouch(req.id),
                     title: Row(
@@ -2941,12 +2848,21 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                       children: [
                         Expanded(child: Text('${req.jpName} - ${req.reqNo}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13))),
                         Row(children: [
+                          if (isDirect) ...[
+                            Container(padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2), decoration: BoxDecoration(color: const Color(0xFF0B2545), borderRadius: BorderRadius.circular(4)), child: const Text('DIRECT ISSUE', style: TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: Colors.white))),
+                            const SizedBox(width: 4),
+                          ],
                           if (req.isEdited) ...[Container(padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2), decoration: BoxDecoration(color: Colors.amber.shade200, borderRadius: BorderRadius.circular(4)), child: const Text('EDITED BY JP', style: TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: Colors.brown))), const SizedBox(width: 4)],
                           Chip(label: Text(req.status, style: TextStyle(color: stColor, fontSize: 10, fontWeight: FontWeight.bold)), backgroundColor: stColor.withOpacity(0.12)),
                         ]),
                       ],
                     ),
-                    subtitle: Text('Requested: ${_fmtPrettyDate(req.requestDate)} | Required By: ${_fmtPrettyDate(req.requiredByDate)}\nItems: ${req.items.length}${req.isEdited ? " | Last Modified: ${req.lastEditedAt}" : ""}', style: const TextStyle(fontSize: 11)),
+                    subtitle: Text(
+                      isDirect
+                          ? 'Direct Issue from Store | Date: ${_fmtPrettyDate(req.requestDate)}\nItems: ${req.items.length}'
+                          : 'Requested: ${_fmtPrettyDate(req.requestDate)} | Required By: ${_fmtPrettyDate(req.requiredByDate)}\nItems: ${req.items.length}${req.isEdited ? " | Last Modified: ${req.lastEditedAt}" : ""}',
+                      style: const TextStyle(fontSize: 11),
+                    ),
                     children: [
                       const Divider(height: 1),
                       ...req.items.asMap().entries.map((entry) {
@@ -3036,6 +2952,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
     }
     String selJp = jpList.first.name;
     String qSearch = '';
+    final issueDateCtrl = TextEditingController(text: DateFormat('yyyy-MM-dd').format(DateTime.now()));
     final Map<String, bool> chk = {for (var i in catalog) i.id: false};
     final Map<String, TextEditingController> qCtrls = {for (var i in catalog) i.id: TextEditingController(text: '1')};
     final Map<String, bool> retMap = {for (var i in catalog) i.id: false};
@@ -3063,10 +2980,29 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                 child: Column(
                   children: [
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(10, 10, 10, 6),
+                      padding: const EdgeInsets.fromLTRB(10, 8, 10, 6),
                       child: Column(
                         children: [
                           DropdownButtonFormField<String>(value: selJp, items: jpList.map((j) => DropdownMenuItem(value: j.name, child: Text(j.name))).toList(), onChanged: (v) => setDState(() => selJp = v!), decoration: const InputDecoration(labelText: 'Select Destination JP *')),
+                          const SizedBox(height: 6),
+                          Row(
+                            children: [
+                              Expanded(child: TextField(controller: issueDateCtrl, decoration: const InputDecoration(isDense: true, labelText: 'Issue Date (YYYY-MM-DD) *', hintText: 'YYYY-MM-DD'))),
+                              const SizedBox(width: 4),
+                              IconButton(
+                                icon: const Icon(Icons.calendar_today, color: Color(0xFF0B2545)),
+                                tooltip: 'Pick Issue Date',
+                                onPressed: () async {
+                                  final initDt = DateTime.tryParse(issueDateCtrl.text.trim()) ?? DateTime.now();
+                                  final d = await showDatePicker(context: ctx, initialDate: initDt, firstDate: DateTime(2020), lastDate: DateTime(2035));
+                                  if (d != null) setDState(() => issueDateCtrl.text = DateFormat('yyyy-MM-dd').format(d));
+                                },
+                              ),
+                              ActionChip(label: const Text('Today', style: TextStyle(fontSize: 10)), onPressed: () => setDState(() => issueDateCtrl.text = DateFormat('yyyy-MM-dd').format(DateTime.now()))),
+                              const SizedBox(width: 4),
+                              ActionChip(label: const Text('Next Day', style: TextStyle(fontSize: 10)), onPressed: () => setDState(() => issueDateCtrl.text = DateFormat('yyyy-MM-dd').format(DateTime.now().add(const Duration(days: 1))))),
+                            ],
+                          ),
                           const SizedBox(height: 6),
                           TextField(decoration: const InputDecoration(prefixIcon: Icon(Icons.search, size: 18), hintText: 'Search material by any part of name or category...'), onChanged: (v) => setDState(() => qSearch = v)),
                         ],
@@ -3169,12 +3105,24 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                               ElevatedButton(
                                 style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0B2545), foregroundColor: Colors.white),
                                 onPressed: () {
+                                  final parsedDt = DateTime.tryParse(issueDateCtrl.text.trim());
+                                  if (parsedDt == null) {
+                                    ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(backgroundColor: Colors.red, content: Text('Please enter valid Issue Date (YYYY-MM-DD).')));
+                                    return;
+                                  }
+                                  final chosenDate = DateFormat('yyyy-MM-dd').format(parsedDt);
                                   final List<StoreTx> issues = [];
+                                  final List<JpReqLine> directLines = [];
+
+                                  final existingDirect = jpRequisitions.where((q) => q.jpName == selJp && q.requestDate == chosenDate && q.reqNo.startsWith('DIRECT-')).firstOrNull;
+                                  final String targetReqId = existingDirect?.id ?? const Uuid().v4();
+
                                   for (var item in catalog) {
                                     if (chk[item.id] == true) {
                                       double q = double.tryParse(qCtrls[item.id]?.text ?? '0') ?? 0;
                                       if (q > 0) {
-                                        issues.add(StoreTx(id: const Uuid().v4(), type: 'ISSUE', itemId: item.id, itemName: item.name, category: item.category, uom: item.uom, qty: q, date: DateFormat('yyyy-MM-dd').format(DateTime.now()), jpName: selJp, serialNo: srCtrls[item.id]?.text.trim() ?? '', isReturnable: retMap[item.id] ?? false, returnDueDate: retMap[item.id] == true ? (dueMap[item.id] ?? '') : '', remarks: 'Direct Issue without Request', updatedAt: DateTime.now().toIso8601String()));
+                                        issues.add(StoreTx(id: const Uuid().v4(), type: 'ISSUE', itemId: item.id, itemName: item.name, category: item.category, uom: item.uom, qty: q, date: chosenDate, jpName: selJp, serialNo: srCtrls[item.id]?.text.trim() ?? '', isReturnable: retMap[item.id] ?? false, returnDueDate: retMap[item.id] == true ? (dueMap[item.id] ?? '') : '', remarks: 'Direct Issue from Store', requisitionId: targetReqId, updatedAt: DateTime.now().toIso8601String()));
+                                        directLines.add(JpReqLine(itemId: item.id, itemName: item.name, uom: item.uom, reqQty: q, issuedQty: q, itemRemarks: 'Direct Issue from Store'));
                                       }
                                     }
                                   }
@@ -3182,11 +3130,29 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                                     ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(content: Text('Please select at least 1 item.')));
                                     return;
                                   }
-                                  setState(() => transactions.addAll(issues));
+                                  setState(() {
+                                    transactions.addAll(issues);
+                                    if (existingDirect != null) {
+                                      existingDirect.items.addAll(directLines);
+                                      existingDirect.updatedAt = DateTime.now().toIso8601String();
+                                    } else {
+                                      jpRequisitions.add(JpRequisition(
+                                        id: targetReqId,
+                                        reqNo: 'DIRECT-${DateFormat('yyMMdd').format(parsedDt)}-${jpRequisitions.length + 1}',
+                                        jpName: selJp,
+                                        requestDate: chosenDate,
+                                        requiredByDate: chosenDate,
+                                        status: 'Issued',
+                                        remarks: 'Direct Issue from Store',
+                                        items: directLines,
+                                        updatedAt: DateTime.now().toIso8601String(),
+                                      ));
+                                    }
+                                  });
                                   _saveData();
                                   _syncWithCloud(silent: true);
                                   Navigator.pop(ctx);
-                                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('${issues.length} Items Issued to $selJp Directly!')));
+                                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('${issues.length} Items Direct Issued to $selJp (${_fmtPrettyDate(chosenDate)})!')));
                                 },
                                 child: Text('Issue ($selectedCount)'),
                               ),
@@ -3206,9 +3172,11 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
   }
 
   void _openReviewAndIssueDialog(JpRequisition req) {
+    final defaultDt = DateTime.tryParse(req.requiredByDate) ?? DateTime.now();
+    final issueDateCtrl = TextEditingController(text: DateFormat('yyyy-MM-dd').format(defaultDt));
     final Map<String, TextEditingController> issueCtrls = {for (var l in req.items) l.itemId: TextEditingController(text: (l.reqQty - l.issuedQty).clamp(0.0, double.infinity).toString())};
     final Map<String, bool> retMap = {for (var l in req.items) l.itemId: false};
-    final Map<String, String> dueMap = {for (var l in req.items) l.itemId: DateFormat('yyyy-MM-dd').format(DateTime.now().add(const Duration(days: 7)))};
+    final Map<String, String> dueMap = {for (var l in req.items) l.itemId: DateFormat('yyyy-MM-dd').format(defaultDt.add(const Duration(days: 7)))};
     final Map<String, TextEditingController> srCtrls = {for (var l in req.items) l.itemId: TextEditingController()};
 
     Navigator.push(
@@ -3228,6 +3196,35 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
               body: SafeArea(
                 child: Column(
                   children: [
+                    Container(
+                      padding: const EdgeInsets.fromLTRB(10, 8, 10, 6),
+                      color: const Color(0xFFEFF6FF),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('JP Requested For: ${_fmtPrettyDate(req.requiredByDate)} | Issue Date:', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF0B2545))),
+                          const SizedBox(height: 4),
+                          Row(
+                            children: [
+                              Expanded(child: TextField(controller: issueDateCtrl, decoration: const InputDecoration(isDense: true, labelText: 'Issue Date (YYYY-MM-DD) *', hintText: 'YYYY-MM-DD'))),
+                              const SizedBox(width: 4),
+                              IconButton(
+                                icon: const Icon(Icons.calendar_today, color: Color(0xFF0B2545)),
+                                tooltip: 'Pick Issue Date',
+                                onPressed: () async {
+                                  final initDt = DateTime.tryParse(issueDateCtrl.text.trim()) ?? defaultDt;
+                                  final d = await showDatePicker(context: ctx, initialDate: initDt, firstDate: DateTime(2020), lastDate: DateTime(2035));
+                                  if (d != null) setDState(() => issueDateCtrl.text = DateFormat('yyyy-MM-dd').format(d));
+                                },
+                              ),
+                              ActionChip(label: const Text('Today', style: TextStyle(fontSize: 10)), onPressed: () => setDState(() => issueDateCtrl.text = DateFormat('yyyy-MM-dd').format(DateTime.now()))),
+                              const SizedBox(width: 4),
+                              ActionChip(label: const Text('Next Day', style: TextStyle(fontSize: 10)), onPressed: () => setDState(() => issueDateCtrl.text = DateFormat('yyyy-MM-dd').format(DateTime.now().add(const Duration(days: 1))))),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
                     Expanded(
                       child: ListView.builder(
                         padding: const EdgeInsets.all(10),
@@ -3299,13 +3296,19 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                               ElevatedButton(
                                 style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFF25F22), foregroundColor: Colors.white),
                                 onPressed: () {
+                                  final parsedDt = DateTime.tryParse(issueDateCtrl.text.trim());
+                                  if (parsedDt == null) {
+                                    ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(backgroundColor: Colors.red, content: Text('Please enter valid Issue Date (YYYY-MM-DD).')));
+                                    return;
+                                  }
+                                  final chosenDate = DateFormat('yyyy-MM-dd').format(parsedDt);
                                   bool allFull = true, anyIssued = false;
                                   setState(() {
                                     for (var line in req.items) {
                                       double issueQ = double.tryParse(issueCtrls[line.itemId]?.text ?? '0') ?? 0;
                                       if (issueQ > 0) {
                                         anyIssued = true;
-                                        transactions.add(StoreTx(id: const Uuid().v4(), type: 'ISSUE', itemId: line.itemId, itemName: line.itemName, category: '', uom: line.uom, qty: issueQ, date: DateFormat('yyyy-MM-dd').format(DateTime.now()), jpName: req.jpName, serialNo: srCtrls[line.itemId]?.text.trim() ?? '', isReturnable: retMap[line.itemId] ?? false, returnDueDate: retMap[line.itemId] == true ? (dueMap[line.itemId] ?? '') : '', remarks: 'Issued against JP Req #${req.reqNo}', requisitionId: req.id, updatedAt: DateTime.now().toIso8601String()));
+                                        transactions.add(StoreTx(id: const Uuid().v4(), type: 'ISSUE', itemId: line.itemId, itemName: line.itemName, category: '', uom: line.uom, qty: issueQ, date: chosenDate, jpName: req.jpName, serialNo: srCtrls[line.itemId]?.text.trim() ?? '', isReturnable: retMap[line.itemId] ?? false, returnDueDate: retMap[line.itemId] == true ? (dueMap[line.itemId] ?? '') : '', remarks: 'Issued against JP Req #${req.reqNo}', requisitionId: req.id, updatedAt: DateTime.now().toIso8601String()));
                                       }
                                       line.issuedQty += issueQ;
                                       if (line.issuedQty < line.reqQty) allFull = false;
@@ -3316,7 +3319,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                                   _saveData();
                                   _syncWithCloud(silent: true);
                                   Navigator.pop(ctx);
-                                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Material Issued to JP and Stock Deducted!')));
+                                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Material Issued to ${req.jpName} on ${_fmtPrettyDate(chosenDate)}!')));
                                 },
                                 child: Text('Issue ($issuingCount)'),
                               ),
@@ -3448,7 +3451,8 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
     _saveData();
     _syncWithCloud(silent: true);
   }
-void _openJpDetailProfileScreen(JpProfile jp) {
+
+  void _openJpDetailProfileScreen(JpProfile jp) {
     String fromDate = '';
     String toDate = '';
     String searchTxt = '';
@@ -3460,9 +3464,7 @@ void _openJpDetailProfileScreen(JpProfile jp) {
         builder: (context) => StatefulBuilder(
           builder: (ctx, setPState) {
             final now = DateTime.now();
-            final pendingReturnables = transactions
-                .where((t) => t.jpName == jp.name && t.isReturnable && !t.isReturned && t.type == 'ISSUE')
-                .toList()
+            final pendingReturnables = transactions.where((t) => t.jpName == jp.name && t.isReturnable && !t.isReturned && t.type == 'ISSUE').toList()
               ..sort((a, b) {
                 final da = DateTime.tryParse(a.returnDueDate) ?? DateTime(2099);
                 final db = DateTime.tryParse(b.returnDueDate) ?? DateTime(2099);
@@ -3519,47 +3521,18 @@ void _openJpDetailProfileScreen(JpProfile jp) {
                       children: [
                         Row(
                           children: [
-                            Expanded(
-                              child: OutlinedButton.icon(
-                                icon: const Icon(Icons.date_range, size: 14),
-                                label: Text(fromDate.isEmpty ? 'From Date: All' : 'From: ${_fmtPrettyDate(fromDate)}', style: const TextStyle(fontSize: 11)),
-                                onPressed: () async {
-                                  final d = await showDatePicker(context: ctx, initialDate: DateTime.tryParse(fromDate) ?? DateTime.now(), firstDate: DateTime(2020), lastDate: DateTime(2035));
-                                  if (d != null) setPState(() => fromDate = DateFormat('yyyy-MM-dd').format(d));
-                                },
-                              ),
-                            ),
+                            Expanded(child: OutlinedButton.icon(icon: const Icon(Icons.date_range, size: 14), label: Text(fromDate.isEmpty ? 'From Date: All' : 'From: ${_fmtPrettyDate(fromDate)}', style: const TextStyle(fontSize: 11)), onPressed: () async { final d = await showDatePicker(context: ctx, initialDate: DateTime.tryParse(fromDate) ?? DateTime.now(), firstDate: DateTime(2020), lastDate: DateTime(2035)); if (d != null) setPState(() => fromDate = DateFormat('yyyy-MM-dd').format(d)); })),
                             const SizedBox(width: 6),
-                            Expanded(
-                              child: OutlinedButton.icon(
-                                icon: const Icon(Icons.date_range, size: 14),
-                                label: Text(toDate.isEmpty ? 'To Date: All' : 'To: ${_fmtPrettyDate(toDate)}', style: const TextStyle(fontSize: 11)),
-                                onPressed: () async {
-                                  final d = await showDatePicker(context: ctx, initialDate: DateTime.tryParse(toDate) ?? DateTime.now(), firstDate: DateTime(2020), lastDate: DateTime(2035));
-                                  if (d != null) setPState(() => toDate = DateFormat('yyyy-MM-dd').format(d));
-                                },
-                              ),
-                            ),
-                            if (fromDate.isNotEmpty || toDate.isNotEmpty)
-                              IconButton(icon: const Icon(Icons.clear, size: 18, color: Colors.red), tooltip: 'Clear Date Filter', onPressed: () => setPState(() { fromDate = ''; toDate = ''; })),
+                            Expanded(child: OutlinedButton.icon(icon: const Icon(Icons.date_range, size: 14), label: Text(toDate.isEmpty ? 'To Date: All' : 'To: ${_fmtPrettyDate(toDate)}', style: const TextStyle(fontSize: 11)), onPressed: () async { final d = await showDatePicker(context: ctx, initialDate: DateTime.tryParse(toDate) ?? DateTime.now(), firstDate: DateTime(2020), lastDate: DateTime(2035)); if (d != null) setPState(() => toDate = DateFormat('yyyy-MM-dd').format(d)); })),
+                            if (fromDate.isNotEmpty || toDate.isNotEmpty) IconButton(icon: const Icon(Icons.clear, size: 18, color: Colors.red), tooltip: 'Clear Date Filter', onPressed: () => setPState(() { fromDate = ''; toDate = ''; })),
                           ],
                         ),
                         const SizedBox(height: 6),
                         Row(
                           children: [
-                            Expanded(
-                              child: TextField(
-                                decoration: const InputDecoration(prefixIcon: Icon(Icons.search, size: 16), hintText: 'Search by item name, serial no, or remarks...'),
-                                onChanged: (v) => setPState(() => searchTxt = v),
-                              ),
-                            ),
+                            Expanded(child: TextField(decoration: const InputDecoration(prefixIcon: Icon(Icons.search, size: 16), hintText: 'Search by item name, serial no, or remarks...'), onChanged: (v) => setPState(() => searchTxt = v))),
                             const SizedBox(width: 6),
-                            FilterChip(
-                              label: Text('Returnable (${pendingReturnables.length})', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-                              selected: onlyReturnables,
-                              selectedColor: Colors.teal.shade100,
-                              onSelected: (v) => setPState(() => onlyReturnables = v),
-                            ),
+                            FilterChip(label: Text('Returnable (${pendingReturnables.length})', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)), selected: onlyReturnables, selectedColor: Colors.teal.shade100, onSelected: (v) => setPState(() => onlyReturnables = v)),
                           ],
                         ),
                       ],
@@ -3569,88 +3542,40 @@ void _openJpDetailProfileScreen(JpProfile jp) {
                     child: ListView(
                       padding: const EdgeInsets.all(8),
                       children: [
-                        // RETURNABLE ITEMS SECTION WITH EXTEND DATE & RETURN BUTTONS
                         Container(
                           margin: const EdgeInsets.only(bottom: 8),
-                          decoration: BoxDecoration(
-                            color: pendingReturnables.isEmpty ? Colors.grey.shade50 : const Color(0xFFF0FDFA),
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(color: pendingReturnables.isEmpty ? Colors.black12 : Colors.teal, width: 1.4),
-                          ),
+                          decoration: BoxDecoration(color: pendingReturnables.isEmpty ? Colors.grey.shade50 : const Color(0xFFF0FDFA), borderRadius: BorderRadius.circular(8), border: Border.all(color: pendingReturnables.isEmpty ? Colors.black12 : Colors.teal, width: 1.4)),
                           child: ExpansionTile(
                             initiallyExpanded: pendingReturnables.isNotEmpty,
                             leading: Icon(Icons.assignment_return, color: pendingReturnables.isEmpty ? Colors.grey : Colors.teal),
-                            title: Text(
-                              'Returnable Items Pending (${pendingReturnables.length})',
-                              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: pendingReturnables.isEmpty ? Colors.black54 : Colors.teal.shade900),
-                            ),
-                            subtitle: Text(
-                              pendingReturnables.isEmpty
-                                  ? 'No pending returnable items with ${jp.name}'
-                                  : 'Tap "Extend Date" to change due date or "Return" when received back',
-                              style: const TextStyle(fontSize: 10),
-                            ),
+                            title: Text('Returnable Items Pending (${pendingReturnables.length})', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: pendingReturnables.isEmpty ? Colors.black54 : Colors.teal.shade900)),
+                            subtitle: Text(pendingReturnables.isEmpty ? 'No pending returnable items with ${jp.name}' : 'Tap "Extend Date" to change due date or "Return" when received back', style: const TextStyle(fontSize: 10)),
                             children: pendingReturnables.map((t) {
                               final isOverdue = (DateTime.tryParse(t.returnDueDate)?.isBefore(now) ?? false);
                               return Container(
                                 margin: const EdgeInsets.fromLTRB(8, 0, 8, 6),
                                 padding: const EdgeInsets.all(8),
-                                decoration: BoxDecoration(
-                                  color: isOverdue ? Colors.red.shade50 : Colors.white,
-                                  borderRadius: BorderRadius.circular(6),
-                                  border: Border.all(color: isOverdue ? Colors.red : Colors.teal.shade200),
-                                ),
+                                decoration: BoxDecoration(color: isOverdue ? Colors.red.shade50 : Colors.white, borderRadius: BorderRadius.circular(6), border: Border.all(color: isOverdue ? Colors.red : Colors.teal.shade200)),
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Row(
-                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                      children: [
-                                        Expanded(
-                                          child: Text(
-                                            '${t.itemName} (${_fmtQty(t.qty)} ${t.uom})${t.serialNo.isNotEmpty ? " [Sr: ${t.serialNo}]" : ""}',
-                                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
-                                          ),
-                                        ),
-                                        if (isOverdue)
-                                          Container(
-                                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                            decoration: BoxDecoration(color: Colors.red, borderRadius: BorderRadius.circular(4)),
-                                            child: const Text('OVERDUE', style: TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold)),
-                                          ),
-                                      ],
-                                    ),
+                                    Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                                      Expanded(child: Text('${t.itemName} (${_fmtQty(t.qty)} ${t.uom})${t.serialNo.isNotEmpty ? " [Sr: ${t.serialNo}]" : ""}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
+                                      if (isOverdue) Container(padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2), decoration: BoxDecoration(color: Colors.red, borderRadius: BorderRadius.circular(4)), child: const Text('OVERDUE', style: TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold))),
+                                    ]),
                                     const SizedBox(height: 3),
-                                    Text(
-                                      'Issued: ${_fmtPrettyDate(t.date)}  |  Return Due: ${_fmtPrettyDate(t.returnDueDate)}',
-                                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: isOverdue ? Colors.red.shade800 : Colors.black87),
-                                    ),
+                                    Text('Issued: ${_fmtPrettyDate(t.date)}  |  Return Due: ${_fmtPrettyDate(t.returnDueDate)}', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: isOverdue ? Colors.red.shade800 : Colors.black87)),
                                     const SizedBox(height: 6),
-                                    Wrap(
-                                      spacing: 8,
-                                      runSpacing: 4,
-                                      children: [
-                                        OutlinedButton.icon(
-                                          icon: const Icon(Icons.event_repeat, size: 15, color: Colors.deepPurple),
-                                          label: const Text('Extend Date', style: TextStyle(fontSize: 11, color: Colors.deepPurple, fontWeight: FontWeight.bold)),
-                                          onPressed: () => _openExtendDueDateDialog(t, () => setPState(() {})),
-                                        ),
-                                        ElevatedButton.icon(
-                                          style: ElevatedButton.styleFrom(backgroundColor: isOverdue ? Colors.red : Colors.teal, foregroundColor: Colors.white),
-                                          icon: const Icon(Icons.check_circle, size: 15),
-                                          label: const Text('Mark Returned', style: TextStyle(fontSize: 11)),
-                                          onPressed: () => _markItemReturned(t, () => setPState(() {})),
-                                        ),
-                                      ],
-                                    ),
+                                    Wrap(spacing: 8, runSpacing: 4, children: [
+                                      OutlinedButton.icon(icon: const Icon(Icons.event_repeat, size: 15, color: Colors.deepPurple), label: const Text('Extend Date', style: TextStyle(fontSize: 11, color: Colors.deepPurple, fontWeight: FontWeight.bold)), onPressed: () => _openExtendDueDateDialog(t, () => setPState(() {}))),
+                                      ElevatedButton.icon(style: ElevatedButton.styleFrom(backgroundColor: isOverdue ? Colors.red : Colors.teal, foregroundColor: Colors.white), icon: const Icon(Icons.check_circle, size: 15), label: const Text('Mark Returned', style: TextStyle(fontSize: 11)), onPressed: () => _markItemReturned(t, () => setPState(() {}))),
+                                    ]),
                                   ],
                                 ),
                               );
                             }).toList(),
                           ),
                         ),
-
-                        // TOTAL SUMMARY CARD
                         if (summaryList.isNotEmpty)
                           Card(
                             margin: const EdgeInsets.only(bottom: 8),
@@ -3662,38 +3587,21 @@ void _openJpDetailProfileScreen(JpProfile jp) {
                                 ...summaryList.map((s) {
                                   final issued = s['issued'] as double;
                                   final returned = s['returned'] as double;
-                                  return Padding(
-                                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-                                    child: Row(
-                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                      children: [
-                                        Expanded(child: Text('${s['itemName']}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
-                                        Text('Issued: ${_fmtQty(issued)}  |  Ret: ${_fmtQty(returned)}  |  Net: ${_fmtQty(issued - returned)} ${s['uom']}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF0B2545))),
-                                      ],
-                                    ),
-                                  );
+                                  return Padding(padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4), child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Expanded(child: Text('${s['itemName']}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12))), Text('Issued: ${_fmtQty(issued)}  |  Ret: ${_fmtQty(returned)}  |  Net: ${_fmtQty(issued - returned)} ${s['uom']}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF0B2545)))]));
                                 }),
                                 Padding(
                                   padding: const EdgeInsets.all(8.0),
-                                  child: Row(
-                                    mainAxisAlignment: MainAxisAlignment.end,
-                                    children: [
-                                      ElevatedButton.icon(style: ElevatedButton.styleFrom(backgroundColor: Colors.green, foregroundColor: Colors.white), icon: const Icon(Icons.table_chart, size: 14), label: const Text('Export Excel (.xlsx)', style: TextStyle(fontSize: 11)), onPressed: () => _exportJpLedgerDoc(jp, filteredTx, summaryList, fromDate, toDate, isPdf: false)),
-                                      const SizedBox(width: 8),
-                                      ElevatedButton.icon(style: ElevatedButton.styleFrom(backgroundColor: Colors.red, foregroundColor: Colors.white), icon: const Icon(Icons.picture_as_pdf, size: 14), label: const Text('Export PDF', style: TextStyle(fontSize: 11)), onPressed: () => _exportJpLedgerDoc(jp, filteredTx, summaryList, fromDate, toDate, isPdf: true)),
-                                    ],
-                                  ),
+                                  child: Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+                                    ElevatedButton.icon(style: ElevatedButton.styleFrom(backgroundColor: Colors.green, foregroundColor: Colors.white), icon: const Icon(Icons.table_chart, size: 14), label: const Text('Export Excel (.xlsx)', style: TextStyle(fontSize: 11)), onPressed: () => _exportJpLedgerDoc(jp, filteredTx, summaryList, fromDate, toDate, isPdf: false)),
+                                    const SizedBox(width: 8),
+                                    ElevatedButton.icon(style: ElevatedButton.styleFrom(backgroundColor: Colors.red, foregroundColor: Colors.white), icon: const Icon(Icons.picture_as_pdf, size: 14), label: const Text('Export PDF', style: TextStyle(fontSize: 11)), onPressed: () => _exportJpLedgerDoc(jp, filteredTx, summaryList, fromDate, toDate, isPdf: true)),
+                                  ]),
                                 ),
                               ],
                             ),
                           ),
-
-                        // DETAILED LEDGER RECORDS
                         if (filteredTx.isEmpty)
-                          const Padding(
-                            padding: EdgeInsets.all(24),
-                            child: Center(child: Text('No material records found for this filter.')),
-                          )
+                          const Padding(padding: EdgeInsets.all(24), child: Center(child: Text('No material records found for this filter.')))
                         else
                           ...filteredTx.reversed.map((t) {
                             int dateIdx = uniqueDates.indexOf(t.date);
@@ -3706,11 +3614,7 @@ void _openJpDetailProfileScreen(JpProfile jp) {
                               child: ListTile(
                                 onTap: () => _toggleTouch(t.id),
                                 title: Text('${t.itemName} - ${_fmtQty(t.qty)} ${t.uom}${t.serialNo.isNotEmpty ? " (Sr: ${t.serialNo})" : ""}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
-                                subtitle: Text(
-                                  'Date: ${_fmtPrettyDate(t.date)} | ${t.type} ${t.isReturnable ? (t.isReturned ? "[Returned]" : "[Due: ${_fmtPrettyDate(t.returnDueDate)}]") : ""}'
-                                  '${t.remarks.isNotEmpty ? "\nRemarks: ${t.remarks}" : ""}',
-                                  style: const TextStyle(fontSize: 11),
-                                ),
+                                subtitle: Text('Date: ${_fmtPrettyDate(t.date)} | ${t.type} ${t.isReturnable ? (t.isReturned ? "[Returned]" : "[Due: ${_fmtPrettyDate(t.returnDueDate)}]") : ""}${t.remarks.isNotEmpty ? "\nRemarks: ${t.remarks}" : ""}', style: const TextStyle(fontSize: 11)),
                                 trailing: Wrap(
                                   spacing: 2,
                                   crossAxisAlignment: WrapCrossAlignment.center,
@@ -3737,6 +3641,7 @@ void _openJpDetailProfileScreen(JpProfile jp) {
       ),
     );
   }
+
   Future<void> _exportJpLedgerDoc(JpProfile jp, List<StoreTx> list, List<Map<String, dynamic>> summaryList, String fromDate, String toDate, {required bool isPdf}) async {
     final dir = await _promptFolderSelection();
     if (dir == null) return;
@@ -4009,19 +3914,34 @@ void _openJpDetailProfileScreen(JpProfile jp) {
                           itemCount: myReqs.length,
                           itemBuilder: (ctx, idx) {
                             final req = myReqs[myReqs.length - 1 - idx];
+                            final isDirect = req.reqNo.startsWith('DIRECT-') || req.remarks == 'Direct Issue from Store';
                             Color stColor = req.status == 'Issued' ? Colors.green : (req.status == 'Partial' ? Colors.blue : Colors.orange);
-                            final canEdit = req.status != 'Issued';
-                            final canDelete = req.status == 'Pending';
+                            final canEdit = !isDirect && req.status != 'Issued';
+                            final canDelete = !isDirect && req.status == 'Pending';
 
                             return Container(
                               margin: const EdgeInsets.only(bottom: 8),
-                              decoration: _cardTouchStyle(req.id),
+                              decoration: _cardTouchStyle(req.id, defaultBg: isDirect ? const Color(0xFFFFF7ED) : null, defaultBorder: isDirect ? const Color(0xFFF25F22) : null),
                               child: ExpansionTile(
                                 onExpansionChanged: (_) => _toggleTouch(req.id),
-                                title: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Expanded(child: Text('Req #: ${req.reqNo}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13))), Chip(label: Text(req.status, style: TextStyle(color: stColor, fontSize: 10, fontWeight: FontWeight.bold)), backgroundColor: stColor.withOpacity(0.12))]),
-                                subtitle: Text('Date: ${_fmtPrettyDate(req.requestDate)} | Needed By: ${_fmtPrettyDate(req.requiredByDate)}\nItems: ${req.items.length}', style: const TextStyle(fontSize: 11)),
+                                title: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                                  Expanded(child: Text(isDirect ? 'Direct Issue from Store' : 'Req #: ${req.reqNo}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13))),
+                                  Row(children: [
+                                    if (isDirect) ...[
+                                      Container(padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2), decoration: BoxDecoration(color: const Color(0xFFF25F22), borderRadius: BorderRadius.circular(4)), child: const Text('DIRECT ISSUE', style: TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: Colors.white))),
+                                      const SizedBox(width: 4),
+                                    ],
+                                    Chip(label: Text(req.status, style: TextStyle(color: stColor, fontSize: 10, fontWeight: FontWeight.bold)), backgroundColor: stColor.withOpacity(0.12)),
+                                  ]),
+                                ]),
+                                subtitle: Text(
+                                  isDirect
+                                      ? 'Direct Issue from Store | Date: ${_fmtPrettyDate(req.requestDate)} | Items: ${req.items.length}'
+                                      : 'Date: ${_fmtPrettyDate(req.requestDate)} | Needed By: ${_fmtPrettyDate(req.requiredByDate)}\nItems: ${req.items.length}',
+                                  style: TextStyle(fontSize: 11, color: isDirect ? Colors.deepOrange.shade900 : Colors.black54, fontWeight: isDirect ? FontWeight.w600 : FontWeight.normal),
+                                ),
                                 children: [
-                                  ...req.items.map((i) => ListTile(dense: true, title: Text('${i.itemName} - Req: ${_fmtQty(i.reqQty)} ${i.uom}'), subtitle: Text('Issued: ${_fmtQty(i.issuedQty)} ${i.uom}${i.itemRemarks.isNotEmpty ? " | Note: ${i.itemRemarks}" : ""}'))),
+                                  ...req.items.map((i) => ListTile(dense: true, title: Text('${i.itemName} - ${isDirect ? "Direct Issued" : "Req"}: ${_fmtQty(i.reqQty)} ${i.uom}'), subtitle: Text('Issued: ${_fmtQty(i.issuedQty)} ${i.uom}${i.itemRemarks.isNotEmpty ? " | ${i.itemRemarks}" : ""}'))),
                                   if (canEdit || canDelete)
                                     Padding(
                                       padding: const EdgeInsets.all(8.0),
@@ -4049,7 +3969,7 @@ void _openJpDetailProfileScreen(JpProfile jp) {
                             return Card(
                               child: ListTile(
                                 title: Text('${t.itemName} - ${_fmtQty(t.qty)} ${t.uom}${t.serialNo.isNotEmpty ? " (Sr: ${t.serialNo})" : ""}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                                subtitle: Text('Date: ${_fmtPrettyDate(t.date)} | Type: ${t.type}${t.isReturnable ? (t.isReturned ? " | Returned" : " | Return Due: ${_fmtPrettyDate(t.returnDueDate)}") : ""}'),
+                                subtitle: Text('Date: ${_fmtPrettyDate(t.date)} | Type: ${t.type}${t.isReturnable ? (t.isReturned ? " | Returned" : " | Return Due: ${_fmtPrettyDate(t.returnDueDate)}") : ""}${t.remarks.isNotEmpty ? "\nNote: ${t.remarks}" : ""}'),
                               ),
                             );
                           },
@@ -4082,7 +4002,10 @@ void _openJpDetailProfileScreen(JpProfile jp) {
   void _openJpCreateOrEditRequestDialog({JpRequisition? existingReq}) {
     final bool isEdit = existingReq != null;
     String reqDate = isEdit ? existingReq.requestDate : DateFormat('yyyy-MM-dd').format(DateTime.now());
-    String needDate = isEdit ? existingReq.requiredByDate : DateFormat('yyyy-MM-dd').format(DateTime.now().add(const Duration(days: 2)));
+    final tomorrow = DateTime.now().add(const Duration(days: 1));
+    final needDateCtrl = TextEditingController(
+      text: isEdit ? existingReq.requiredByDate : DateFormat('yyyy-MM-dd').format(tomorrow),
+    );
     String qSearch = '';
 
     final freqMap = _getRoutineFrequencyMapForJp(_loggedJpName);
@@ -4133,14 +4056,31 @@ void _openJpDetailProfileScreen(JpProfile jp) {
                     Padding(
                       padding: const EdgeInsets.fromLTRB(10, 8, 10, 6),
                       child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
+                          Text('Request Date: ${_fmtPrettyDate(reqDate)}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.black54)),
+                          const SizedBox(height: 6),
+                          const Text('Kis Date Ke Liye Chahiye? (Required Date - Default Next Day):', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF0B2545))),
+                          const SizedBox(height: 4),
                           Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              Text('Request Date: ${_fmtPrettyDate(reqDate)}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
-                              TextButton.icon(icon: const Icon(Icons.calendar_today, size: 14), label: Text('Needed By: ${_fmtPrettyDate(needDate)}', style: const TextStyle(fontSize: 12)), onPressed: () async { final d = await showDatePicker(context: context, initialDate: DateTime.now().add(const Duration(days: 2)), firstDate: DateTime.now(), lastDate: DateTime(2035)); if (d != null) setDState(() => needDate = DateFormat('yyyy-MM-dd').format(d)); }),
+                              Expanded(child: TextField(controller: needDateCtrl, decoration: const InputDecoration(isDense: true, labelText: 'Required Date (YYYY-MM-DD) *', hintText: 'YYYY-MM-DD'))),
+                              const SizedBox(width: 4),
+                              IconButton(
+                                icon: const Icon(Icons.calendar_today, color: Color(0xFF0B2545)),
+                                tooltip: 'Select Required Date',
+                                onPressed: () async {
+                                  final initDt = DateTime.tryParse(needDateCtrl.text.trim()) ?? tomorrow;
+                                  final d = await showDatePicker(context: ctx, initialDate: initDt, firstDate: DateTime(2020), lastDate: DateTime(2035));
+                                  if (d != null) setDState(() => needDateCtrl.text = DateFormat('yyyy-MM-dd').format(d));
+                                },
+                              ),
+                              ActionChip(label: const Text('Today', style: TextStyle(fontSize: 10)), onPressed: () => setDState(() => needDateCtrl.text = DateFormat('yyyy-MM-dd').format(DateTime.now()))),
+                              const SizedBox(width: 4),
+                              ActionChip(label: const Text('Next Day', style: TextStyle(fontSize: 10)), onPressed: () => setDState(() => needDateCtrl.text = DateFormat('yyyy-MM-dd').format(DateTime.now().add(const Duration(days: 1))))),
                             ],
                           ),
+                          const SizedBox(height: 6),
                           TextField(decoration: const InputDecoration(prefixIcon: Icon(Icons.search, size: 18), hintText: 'Search material by any part of name or category...'), onChanged: (v) => setDState(() => qSearch = v)),
                         ],
                       ),
@@ -4228,6 +4168,12 @@ void _openJpDetailProfileScreen(JpProfile jp) {
                               ElevatedButton(
                                 style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFF25F22), foregroundColor: Colors.white),
                                 onPressed: () {
+                                  final parsedNeedDt = DateTime.tryParse(needDateCtrl.text.trim());
+                                  if (parsedNeedDt == null) {
+                                    ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(backgroundColor: Colors.red, content: Text('Please enter valid Required Date (YYYY-MM-DD).')));
+                                    return;
+                                  }
+                                  final needDate = DateFormat('yyyy-MM-dd').format(parsedNeedDt);
                                   final List<JpReqLine> lines = [];
                                   for (var item in catalog) {
                                     if (chk[item.id] == true) {
@@ -4497,6 +4443,16 @@ void _openJpDetailProfileScreen(JpProfile jp) {
     return ListView(
       padding: const EdgeInsets.all(12),
       children: [
+        if (_securityUpdatedAt.isEmpty)
+          Card(
+            color: Colors.red.shade100,
+            child: ListTile(
+              leading: const Icon(Icons.security, color: Colors.red),
+              title: const Text('Default Password (1234) Active!', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Colors.red)),
+              subtitle: const Text('Tap here -> Settings mein ja kar apna password save karein taa ke naye devices par 1234 band ho jaye.'),
+              onTap: () => setState(() => _navIndex = 6),
+            ),
+          ),
         if (pendingJpCount > 0)
           Card(color: Colors.orange.shade100, child: ListTile(leading: const Icon(Icons.notifications_active, color: Colors.deepOrange), title: Text('$pendingJpCount New Site Requisition(s) Pending Review!', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)), subtitle: const Text('Tap "JP Requests" tab to review and issue material.'), onTap: () => setState(() => _navIndex = 1))),
         if (pendingOutCount > 0)
@@ -4574,8 +4530,8 @@ void _openJpDetailProfileScreen(JpProfile jp) {
         ),
         const Divider(height: 24),
         ListTile(
-          title: const Text('Store Keeper Password', style: TextStyle(fontWeight: FontWeight.bold)),
-          subtitle: const Text('Tap to change your admin & settings password'),
+          title: const Text('Store Keeper Password (Syncs Everywhere)', style: TextStyle(fontWeight: FontWeight.bold)),
+          subtitle: const Text('Tap to change admin password across all devices'),
           trailing: ElevatedButton(
             onPressed: () {
               final nCtrl = TextEditingController();
@@ -4583,8 +4539,8 @@ void _openJpDetailProfileScreen(JpProfile jp) {
                 context: context,
                 builder: (ctx) => AlertDialog(
                   title: const Text('Change Store Password'),
-                  content: TextField(controller: nCtrl, autofocus: true, textInputAction: TextInputAction.done, decoration: const InputDecoration(labelText: 'New Password', hintText: 'Enter new password'), onSubmitted: (_) { if (nCtrl.text.trim().isNotEmpty) { setState(() => _storePassword = nCtrl.text.trim()); _saveData(); Navigator.pop(ctx); } }),
-                  actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')), ElevatedButton(onPressed: () { if (nCtrl.text.trim().isNotEmpty) { setState(() => _storePassword = nCtrl.text.trim()); _saveData(); Navigator.pop(ctx); } }, child: const Text('Save'))],
+                  content: TextField(controller: nCtrl, autofocus: true, textInputAction: TextInputAction.done, decoration: const InputDecoration(labelText: 'New Password', hintText: 'Enter new password'), onSubmitted: (_) { if (nCtrl.text.trim().isNotEmpty) { setState(() { _storePassword = nCtrl.text.trim(); _securityUpdatedAt = DateTime.now().toIso8601String(); }); _saveData(); _syncWithCloud(silent: false); Navigator.pop(ctx); } }),
+                  actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')), ElevatedButton(onPressed: () { if (nCtrl.text.trim().isNotEmpty) { setState(() { _storePassword = nCtrl.text.trim(); _securityUpdatedAt = DateTime.now().toIso8601String(); }); _saveData(); _syncWithCloud(silent: false); Navigator.pop(ctx); } }, child: const Text('Save & Sync'))],
                 ),
               );
             },
@@ -4592,7 +4548,7 @@ void _openJpDetailProfileScreen(JpProfile jp) {
           ),
         ),
         ListTile(
-          title: const Text('Management PIN', style: TextStyle(fontWeight: FontWeight.bold)),
+          title: const Text('Management PIN (Syncs Everywhere)', style: TextStyle(fontWeight: FontWeight.bold)),
           subtitle: Text('Current: $_managementPin'),
           trailing: ElevatedButton(
             onPressed: () {
@@ -4601,8 +4557,8 @@ void _openJpDetailProfileScreen(JpProfile jp) {
                 context: context,
                 builder: (ctx) => AlertDialog(
                   title: const Text('Change Management PIN'),
-                  content: TextField(controller: nCtrl, autofocus: true, keyboardType: TextInputType.number, textInputAction: TextInputAction.done, decoration: const InputDecoration(labelText: 'New Management PIN', hintText: 'Enter numeric PIN'), onSubmitted: (_) { if (nCtrl.text.trim().isNotEmpty) { setState(() => _managementPin = nCtrl.text.trim()); _saveData(); Navigator.pop(ctx); } }),
-                  actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')), ElevatedButton(onPressed: () { if (nCtrl.text.trim().isNotEmpty) { setState(() => _managementPin = nCtrl.text.trim()); _saveData(); Navigator.pop(ctx); } }, child: const Text('Save'))],
+                  content: TextField(controller: nCtrl, autofocus: true, keyboardType: TextInputType.number, textInputAction: TextInputAction.done, decoration: const InputDecoration(labelText: 'New Management PIN', hintText: 'Enter numeric PIN'), onSubmitted: (_) { if (nCtrl.text.trim().isNotEmpty) { setState(() { _managementPin = nCtrl.text.trim(); _securityUpdatedAt = DateTime.now().toIso8601String(); }); _saveData(); _syncWithCloud(silent: false); Navigator.pop(ctx); } }),
+                  actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')), ElevatedButton(onPressed: () { if (nCtrl.text.trim().isNotEmpty) { setState(() { _managementPin = nCtrl.text.trim(); _securityUpdatedAt = DateTime.now().toIso8601String(); }); _saveData(); _syncWithCloud(silent: false); Navigator.pop(ctx); } }, child: const Text('Save & Sync'))],
                 ),
               );
             },
@@ -4610,7 +4566,7 @@ void _openJpDetailProfileScreen(JpProfile jp) {
           ),
         ),
         ListTile(
-          title: const Text('Master Recovery Key (For Password Reset)', style: TextStyle(fontWeight: FontWeight.bold)),
+          title: const Text('Master Recovery Key (Syncs Everywhere)', style: TextStyle(fontWeight: FontWeight.bold)),
           subtitle: Text('Current Key: $_recoveryKey'),
           trailing: ElevatedButton(
             onPressed: () {
@@ -4619,8 +4575,8 @@ void _openJpDetailProfileScreen(JpProfile jp) {
                 context: context,
                 builder: (ctx) => AlertDialog(
                   title: const Text('Change Master Recovery Key'),
-                  content: TextField(controller: nCtrl, autofocus: true, textInputAction: TextInputAction.done, decoration: const InputDecoration(labelText: 'New Master Recovery Key', hintText: 'Enter secret recovery key'), onSubmitted: (_) { if (nCtrl.text.trim().isNotEmpty) { setState(() => _recoveryKey = nCtrl.text.trim()); _saveData(); Navigator.pop(ctx); } }),
-                  actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')), ElevatedButton(onPressed: () { if (nCtrl.text.trim().isNotEmpty) { setState(() => _recoveryKey = nCtrl.text.trim()); _saveData(); Navigator.pop(ctx); } }, child: const Text('Save'))],
+                  content: TextField(controller: nCtrl, autofocus: true, textInputAction: TextInputAction.done, decoration: const InputDecoration(labelText: 'New Master Recovery Key', hintText: 'Enter secret recovery key'), onSubmitted: (_) { if (nCtrl.text.trim().isNotEmpty) { setState(() { _recoveryKey = nCtrl.text.trim(); _securityUpdatedAt = DateTime.now().toIso8601String(); }); _saveData(); _syncWithCloud(silent: false); Navigator.pop(ctx); } }),
+                  actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')), ElevatedButton(onPressed: () { if (nCtrl.text.trim().isNotEmpty) { setState(() { _recoveryKey = nCtrl.text.trim(); _securityUpdatedAt = DateTime.now().toIso8601String(); }); _saveData(); _syncWithCloud(silent: false); Navigator.pop(ctx); } }, child: const Text('Save & Sync'))],
                 ),
               );
             },
