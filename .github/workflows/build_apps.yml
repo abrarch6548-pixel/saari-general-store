@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 jobs:
-  # 1. Android Mobile APK Build
+  # 1. Android Mobile APK Build (Auto-Updating + Release Keystore Signed)
   build-apk:
     name: Build Android APK
     runs-on: ubuntu-latest
@@ -101,11 +101,58 @@ jobs:
               open(p, "w").write(s)
           '
 
+      - name: Configure Release Keystore Signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ]; then
+            echo "ERROR: KEYSTORE_BASE64 or KEYSTORE_PASSWORD GitHub Secret is missing!"
+            exit 1
+          fi
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > android/app/saari-release.jks
+          python3 -c '
+          import os
+          pw = os.environ["KEYSTORE_PASSWORD"].replace("\\", "\\\\")
+          with open("android/key.properties", "w") as f:
+              f.write(f"storePassword={pw}\nkeyPassword={pw}\nkeyAlias=saari_key\nstoreFile=saari-release.jks\n")
+
+          p = "android/app/build.gradle.kts"
+          s = open(p).read()
+          header = "import java.util.Properties\nimport java.io.FileInputStream\n\n"
+          if "FileInputStream" not in s:
+              s = header + s
+          props = """val keystoreProperties = Properties()
+          val keystorePropertiesFile = rootProject.file("key.properties")
+          if (keystorePropertiesFile.exists()) {
+              keystoreProperties.load(FileInputStream(keystorePropertiesFile))
+          }
+
+          android {"""
+          if "keystorePropertiesFile" not in s:
+              s = s.replace("android {", props, 1)
+          signing_block = """signingConfigs {
+                  create("release") {
+                      keyAlias = keystoreProperties.getProperty("keyAlias")
+                      keyPassword = keystoreProperties.getProperty("keyPassword")
+                      storeFile = keystoreProperties.getProperty("storeFile")?.let { file(it) }
+                      storePassword = keystoreProperties.getProperty("storePassword")
+                  }
+              }
+
+              buildTypes {"""
+          if "create(\"release\")" not in s:
+              s = s.replace("buildTypes {", signing_block, 1)
+          s = s.replace("signingConfig = signingConfigs.getByName(\"debug\")", "signingConfig = signingConfigs.getByName(\"release\")")
+          open(p, "w").write(s)
+          print("Release keystore signing configured successfully!")
+          '
+
       - name: Install Packages
         run: flutter pub get
 
-      - name: Build Android APK
-        run: flutter build apk --release
+      - name: Build Android APK (Auto-Increment Version)
+        run: flutter build apk --release --build-number=$((100 + ${{ github.run_number }}))
 
       - name: Upload Mobile APK
         uses: actions/upload-artifact@v4
@@ -113,7 +160,7 @@ jobs:
           name: saari-store-mobile-apk
           path: build/app/outputs/flutter-apk/app-release.apk
 
-  # 2. Windows PC ZIP Build
+  # 2. Windows PC ZIP Build (Always Fresh Build for Laptop)
   build-windows:
     name: Build Windows PC ZIP
     runs-on: windows-2022
