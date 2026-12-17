@@ -503,6 +503,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
   String _lastSyncError = '';
   bool _wasOffline = false;
   bool _isSyncing = false;
+  bool _syncQueued = false;
   int _consecutiveFailures = 0;
 
   late final TextEditingController _settingsUrlCtrl;
@@ -1160,7 +1161,10 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
       }
       return;
     }
-    if (_isSyncing) return;
+    if (_isSyncing) {
+      if (!silent) _syncQueued = true;
+      return;
+    }
 
     _isSyncing = true;
     if (!silent || (_cloudConnectionState != 'ONLINE' && _cloudConnectionState != 'RECONNECTED')) {
@@ -1368,6 +1372,10 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
       }
     } finally {
       _isSyncing = false;
+      if (_syncQueued) {
+        _syncQueued = false;
+        _syncWithCloud(silent: true);
+      }
       if (mounted) setState(() {});
     }
   }
@@ -1501,14 +1509,47 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
 
   Future<bool> _ensureSecuritySynced() async {
     if (_firebaseUrl.trim().isEmpty) return true;
-    if (!_hasSyncedOnce || _securityUpdatedAt.isEmpty) {
-      await _syncWithCloud(silent: true);
-      if (!_hasSyncedOnce && mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(backgroundColor: Colors.red, content: Text('Connect to Internet once to sync security password from server.')),
-        );
-        return false;
+    BuildContext? dlgCtx;
+    if (mounted) {
+      showDialog(
+        context: context,
+        barrierDismissible: false,
+        builder: (c) {
+          dlgCtx = c;
+          return const AlertDialog(
+            content: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                CircularProgressIndicator(),
+                SizedBox(width: 14),
+                Text('Checking latest password...'),
+              ],
+            ),
+          );
+        },
+      );
+      await Future.delayed(Duration.zero);
+    }
+    try {
+      if (_isSyncing) {
+        int waited = 0;
+        while (_isSyncing && waited < 60) {
+          await Future.delayed(const Duration(milliseconds: 100));
+          waited++;
+        }
+      } else {
+        await _syncWithCloud(silent: true);
       }
+    } finally {
+      if (dlgCtx != null && dlgCtx!.mounted) {
+        Navigator.pop(dlgCtx!);
+      }
+    }
+    if (!_hasSyncedOnce && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(backgroundColor: Colors.red, content: Text('Connect to Internet once to sync security password from server.')),
+      );
+      return false;
     }
     return true;
   }
