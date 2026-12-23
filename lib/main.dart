@@ -3191,11 +3191,11 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
     _saveData();
     _syncWithCloud(silent: true);
   }
-
-  Widget _buildStorePpeScreen() {
+Widget _buildStorePpeScreen() {
     final filteredReqs = ppeRequests.reversed.where((r) {
       if (_ppeStatusFilter == 'UNSENT' && r.isSentToHabshan) return false;
-      if (_ppeStatusFilter != 'ALL' && _ppeStatusFilter != 'UNSENT' && r.status != _ppeStatusFilter) return false;
+      if (_ppeStatusFilter == 'SENT' && !r.isSentToHabshan) return false;
+      if (_ppeStatusFilter != 'ALL' && _ppeStatusFilter != 'UNSENT' && _ppeStatusFilter != 'SENT' && r.status != _ppeStatusFilter) return false;
       if (_ppeReqSearch.trim().isNotEmpty) {
         final q = _ppeReqSearch.toLowerCase().trim();
         final hay = '${r.employeeName} ${r.designation} ${r.requestedByJp} ${r.status} ${_formatPpeItemsLine(r)}'.toLowerCase();
@@ -3259,39 +3259,65 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                             const SizedBox(width: 6),
                             ElevatedButton.icon(
                               style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0B2545), foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10)),
-                              icon: const Icon(Icons.lock_clock, size: 16),
-                              label: const Text('Send & Lock', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                              icon: const Icon(Icons.lock_open, size: 16),
+                              label: const Text('Lock / Unlock', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
                               onPressed: () {
                                 final unsent = filteredReqs.where((r) => !r.isSentToHabshan).toList();
-                                if (unsent.isEmpty) {
-                                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Is list mein sab requests pehle hi Send & Lock hain.')));
+                                final sentList = filteredReqs.where((r) => r.isSentToHabshan).toList();
+                                if (filteredReqs.isEmpty) {
+                                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('List mein koi request maujood nahi hai.')));
                                   return;
                                 }
                                 showDialog(
                                   context: context,
                                   builder: (ctx) => AlertDialog(
-                                    title: const Text('Send & Lock Requests for JPs?'),
-                                    content: Text('${unsent.length} request(s) ko "Sent to Habshan" mark kar dein?\n\nIs ke baad JP in mein koi edit/delete nahi kar sakega, lekin aap (Store Keeper) hamesha edit, add aur delete kar sakenge.'),
+                                    title: const Text('Lock / Unlock Requests for JPs', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                                    content: Text(
+                                      'Is list mein:\n• Unlocked (Open): ${unsent.length}\n• Locked (Sent to Habshan): ${sentList.length}\n\nLock karne se JP edit nahi kar sakega. Unlock karne se JP dubara edit kar sakega.',
+                                      style: const TextStyle(fontSize: 12.5),
+                                    ),
                                     actions: [
                                       TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-                                      ElevatedButton(
-                                        style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0B2545), foregroundColor: Colors.white),
-                                        onPressed: () {
-                                          final nowIso = DateTime.now().toIso8601String();
-                                          setState(() {
-                                            for (var r in unsent) {
-                                              r.isSentToHabshan = true;
-                                              r.sentAt = nowIso;
-                                              r.updatedAt = nowIso;
-                                            }
-                                          });
-                                          _saveData();
-                                          _syncWithCloud(silent: true);
-                                          Navigator.pop(ctx);
-                                          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('${unsent.length} requests locked for JP & marked Sent!')));
-                                        },
-                                        child: const Text('Send & Lock'),
-                                      ),
+                                      if (sentList.isNotEmpty)
+                                        ElevatedButton.icon(
+                                          style: ElevatedButton.styleFrom(backgroundColor: Colors.green.shade700, foregroundColor: Colors.white),
+                                          icon: const Icon(Icons.lock_open, size: 15),
+                                          label: Text('Unlock All (${sentList.length})'),
+                                          onPressed: () {
+                                            final nowIso = DateTime.now().toIso8601String();
+                                            setState(() {
+                                              for (var r in sentList) {
+                                                r.isSentToHabshan = false;
+                                                r.sentAt = '';
+                                                r.updatedAt = nowIso;
+                                              }
+                                            });
+                                            _saveData();
+                                            _syncWithCloud(silent: true);
+                                            Navigator.pop(ctx);
+                                            ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('${sentList.length} requests Unlocked — ab JPs edit kar sakte hain!')));
+                                          },
+                                        ),
+                                      if (unsent.isNotEmpty)
+                                        ElevatedButton.icon(
+                                          style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0B2545), foregroundColor: Colors.white),
+                                          icon: const Icon(Icons.lock, size: 15),
+                                          label: Text('Send & Lock (${unsent.length})'),
+                                          onPressed: () {
+                                            final nowIso = DateTime.now().toIso8601String();
+                                            setState(() {
+                                              for (var r in unsent) {
+                                                r.isSentToHabshan = true;
+                                                r.sentAt = nowIso;
+                                                r.updatedAt = nowIso;
+                                              }
+                                            });
+                                            _saveData();
+                                            _syncWithCloud(silent: true);
+                                            Navigator.pop(ctx);
+                                            ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('${unsent.length} requests Locked & marked Sent!')));
+                                          },
+                                        ),
                                     ],
                                   ),
                                 );
@@ -3307,7 +3333,8 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                           children: [
                             for (var entry in const [
                               ['ALL', 'All'],
-                              ['UNSENT', 'New / Unsent'],
+                              ['UNSENT', 'Unlocked'],
+                              ['SENT', 'Locked (Sent)'],
                               ['Pending', 'Pending'],
                               ['Approved', 'Approved'],
                               ['Not Eligible', 'Not Eligible'],
@@ -3350,13 +3377,26 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                                                 Expanded(
                                                   child: Text('${r.employeeName} (${r.designation})', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0B2545))),
                                                 ),
-                                                if (r.isSentToHabshan)
-                                                  Container(
-                                                    margin: const EdgeInsets.only(right: 6),
-                                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                                    decoration: BoxDecoration(color: const Color(0xFF0B2545), borderRadius: BorderRadius.circular(4)),
-                                                    child: const Text('SENT', style: TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold)),
+                                                Container(
+                                                  margin: const EdgeInsets.only(right: 6),
+                                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                                  decoration: BoxDecoration(
+                                                    color: r.isSentToHabshan ? const Color(0xFF0B2545) : Colors.teal.shade50,
+                                                    borderRadius: BorderRadius.circular(4),
+                                                    border: Border.all(color: r.isSentToHabshan ? const Color(0xFF0B2545) : Colors.teal),
                                                   ),
+                                                  child: Row(
+                                                    mainAxisSize: MainAxisSize.min,
+                                                    children: [
+                                                      Icon(r.isSentToHabshan ? Icons.lock : Icons.lock_open, size: 10, color: r.isSentToHabshan ? Colors.white : Colors.teal.shade800),
+                                                      const SizedBox(width: 3),
+                                                      Text(
+                                                        r.isSentToHabshan ? 'LOCKED' : 'OPEN',
+                                                        style: TextStyle(color: r.isSentToHabshan ? Colors.white : Colors.teal.shade800, fontSize: 9, fontWeight: FontWeight.bold),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ),
                                                 Container(
                                                   padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                                                   decoration: BoxDecoration(color: stColor.withOpacity(0.14), borderRadius: BorderRadius.circular(4), border: Border.all(color: stColor)),
@@ -3388,33 +3428,63 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                                                 ),
                                               ),
                                             const Divider(height: 12),
+                                            Wrap(
+                                              spacing: 4,
+                                              runSpacing: 4,
+                                              children: ['Pending', 'Approved', 'Not Eligible', 'Collected'].map((st) {
+                                                final active = (r.status == st);
+                                                final c = _ppeStatusColor(st);
+                                                return ChoiceChip(
+                                                  visualDensity: VisualDensity.compact,
+                                                  label: Text(st, style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: active ? Colors.white : c)),
+                                                  selected: active,
+                                                  selectedColor: c,
+                                                  backgroundColor: c.withOpacity(0.08),
+                                                  onSelected: (_) => _updatePpeRequestStatus(r, st),
+                                                );
+                                              }).toList(),
+                                            ),
+                                            const SizedBox(height: 6),
                                             Row(
+                                              mainAxisAlignment: MainAxisAlignment.end,
                                               children: [
-                                                Expanded(
-                                                  child: Wrap(
-                                                    spacing: 4,
-                                                    runSpacing: 4,
-                                                    children: ['Pending', 'Approved', 'Not Eligible', 'Collected'].map((st) {
-                                                      final active = (r.status == st);
-                                                      final c = _ppeStatusColor(st);
-                                                      return ChoiceChip(
-                                                        visualDensity: VisualDensity.compact,
-                                                        label: Text(st, style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: active ? Colors.white : c)),
-                                                        selected: active,
-                                                        selectedColor: c,
-                                                        backgroundColor: c.withOpacity(0.08),
-                                                        onSelected: (_) => _updatePpeRequestStatus(r, st),
-                                                      );
-                                                    }).toList(),
+                                                OutlinedButton.icon(
+                                                  style: OutlinedButton.styleFrom(
+                                                    foregroundColor: r.isSentToHabshan ? Colors.green.shade800 : const Color(0xFF0B2545),
+                                                    side: BorderSide(color: r.isSentToHabshan ? Colors.green.shade700 : const Color(0xFF0B2545)),
+                                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                                    visualDensity: VisualDensity.compact,
                                                   ),
+                                                  icon: Icon(r.isSentToHabshan ? Icons.lock_open : Icons.lock, size: 15),
+                                                  label: Text(r.isSentToHabshan ? 'Unlock' : 'Lock', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                                                  onPressed: () {
+                                                    final nowIso = DateTime.now().toIso8601String();
+                                                    final willLock = !r.isSentToHabshan;
+                                                    setState(() {
+                                                      r.isSentToHabshan = willLock;
+                                                      r.sentAt = willLock ? nowIso : '';
+                                                      r.updatedAt = nowIso;
+                                                    });
+                                                    _saveData();
+                                                    _syncWithCloud(silent: true);
+                                                    ScaffoldMessenger.of(context).showSnackBar(
+                                                      SnackBar(
+                                                        duration: const Duration(seconds: 2),
+                                                        content: Text(willLock
+                                                            ? '${r.employeeName} request Locked for JP!'
+                                                            : '${r.employeeName} request Unlocked — ab JP edit kar sakta hai!'),
+                                                      ),
+                                                    );
+                                                  },
                                                 ),
+                                                const SizedBox(width: 6),
                                                 IconButton(
-                                                  icon: const Icon(Icons.edit, size: 18, color: Colors.blue),
+                                                  icon: const Icon(Icons.edit, size: 19, color: Colors.blue),
                                                   tooltip: 'Edit Request',
                                                   onPressed: () => _openPpeRequestDialog(isStorePortal: true, existingReq: r),
                                                 ),
                                                 IconButton(
-                                                  icon: const Icon(Icons.delete, size: 18, color: Colors.red),
+                                                  icon: const Icon(Icons.delete, size: 19, color: Colors.red),
                                                   tooltip: 'Delete Request',
                                                   onPressed: () => _deletePpeRequest(r),
                                                 ),
@@ -3510,7 +3580,6 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
       ),
     );
   }
-
   Widget _buildJpPpeTab() {
     final myPpeReqs = ppeRequests.reversed.where((r) {
       if (r.requestedByRole != 'JP' || r.requestedByJp != _loggedJpName) return false;
