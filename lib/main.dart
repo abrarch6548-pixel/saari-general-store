@@ -1,10 +1,11 @@
 // =====================================================================
-// SAARI GENERAL STORE - COMPLETE MANAGEMENT PORTAL
+// SAARI GENERAL STORE - COMPLETE MANAGEMENT PORTAL (PART 1 OF 2)
 // =====================================================================
 
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'package:excel/excel.dart' as xls;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -409,6 +410,116 @@ class JpProfile {
       );
 }
 
+class PpeEmployee {
+  String id, name, designation, updatedAt;
+  PpeEmployee({
+    required this.id,
+    required this.name,
+    required this.designation,
+    required this.updatedAt,
+  });
+  Map<String, dynamic> toMap() => {
+        'id': id,
+        'name': name,
+        'designation': designation,
+        'updatedAt': updatedAt,
+      };
+  factory PpeEmployee.fromMap(Map<String, dynamic> m) => PpeEmployee(
+        id: m['id'] ?? '',
+        name: m['name'] ?? '',
+        designation: m['designation'] ?? 'LABOUR',
+        updatedAt: m['updatedAt'] ?? '',
+      );
+}
+
+class PpeRequest {
+  String id, requestDate, employeeId, employeeName, designation, requestedByRole, requestedByJp;
+  double helmetQty, coverallQty, shoesQty, gogglesQty, eebaQty, monitorQty;
+  String coverallSize, shoesSize, remarks, status, sentAt, receivingDate, collectedAt, createdAt, updatedAt;
+  bool isLongShoes, isSentToHabshan;
+
+  PpeRequest({
+    required this.id,
+    required this.requestDate,
+    required this.employeeId,
+    required this.employeeName,
+    required this.designation,
+    required this.requestedByRole,
+    this.requestedByJp = '',
+    this.helmetQty = 0,
+    this.coverallQty = 0,
+    this.coverallSize = 'L',
+    this.shoesQty = 0,
+    this.shoesSize = '42',
+    this.isLongShoes = false,
+    this.gogglesQty = 0,
+    this.eebaQty = 0,
+    this.monitorQty = 0,
+    this.remarks = '',
+    this.status = 'Pending',
+    this.isSentToHabshan = false,
+    this.sentAt = '',
+    this.receivingDate = '',
+    this.collectedAt = '',
+    required this.createdAt,
+    required this.updatedAt,
+  });
+
+  Map<String, dynamic> toMap() => {
+        'id': id,
+        'requestDate': requestDate,
+        'employeeId': employeeId,
+        'employeeName': employeeName,
+        'designation': designation,
+        'requestedByRole': requestedByRole,
+        'requestedByJp': requestedByJp,
+        'helmetQty': helmetQty,
+        'coverallQty': coverallQty,
+        'coverallSize': coverallSize,
+        'shoesQty': shoesQty,
+        'shoesSize': shoesSize,
+        'isLongShoes': isLongShoes,
+        'gogglesQty': gogglesQty,
+        'eebaQty': eebaQty,
+        'monitorQty': monitorQty,
+        'remarks': remarks,
+        'status': status,
+        'isSentToHabshan': isSentToHabshan,
+        'sentAt': sentAt,
+        'receivingDate': receivingDate,
+        'collectedAt': collectedAt,
+        'createdAt': createdAt,
+        'updatedAt': updatedAt,
+      };
+
+  factory PpeRequest.fromMap(Map<String, dynamic> m) => PpeRequest(
+        id: m['id'] ?? '',
+        requestDate: m['requestDate'] ?? '',
+        employeeId: m['employeeId'] ?? '',
+        employeeName: m['employeeName'] ?? '',
+        designation: m['designation'] ?? '',
+        requestedByRole: m['requestedByRole'] ?? 'STORE',
+        requestedByJp: m['requestedByJp'] ?? '',
+        helmetQty: (m['helmetQty'] as num?)?.toDouble() ?? 0.0,
+        coverallQty: (m['coverallQty'] as num?)?.toDouble() ?? 0.0,
+        coverallSize: m['coverallSize'] ?? 'L',
+        shoesQty: (m['shoesQty'] as num?)?.toDouble() ?? 0.0,
+        shoesSize: m['shoesSize'] ?? '42',
+        isLongShoes: m['isLongShoes'] ?? false,
+        gogglesQty: (m['gogglesQty'] as num?)?.toDouble() ?? 0.0,
+        eebaQty: (m['eebaQty'] as num?)?.toDouble() ?? 0.0,
+        monitorQty: (m['monitorQty'] as num?)?.toDouble() ?? 0.0,
+        remarks: m['remarks'] ?? '',
+        status: m['status'] ?? 'Pending',
+        isSentToHabshan: m['isSentToHabshan'] ?? false,
+        sentAt: m['sentAt'] ?? '',
+        receivingDate: m['receivingDate'] ?? '',
+        collectedAt: m['collectedAt'] ?? '',
+        createdAt: m['createdAt'] ?? m['updatedAt'] ?? '',
+        updatedAt: m['updatedAt'] ?? '',
+      );
+}
+
 class TrashItem {
   String id, type, title, subtitle, deletedAt;
   Map<String, dynamic> rawData;
@@ -476,6 +587,38 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
   List<MaterialRequisition> requisitions = [];
   List<JpRequisition> jpRequisitions = [];
   List<TrashItem> recycleBin = [];
+
+  List<PpeEmployee> ppeEmployees = [];
+  List<PpeRequest> ppeRequests = [];
+  List<String> ppeDesignations = [
+    'LABOUR',
+    'UIG LABOUR',
+    'WELDER',
+    'GRINDER MAN',
+    'JOB PERFORMER',
+    'DRIVER',
+    'BUS DRIVER',
+    'HIUB DRIVER',
+    'JCB OPT',
+    'QC',
+    'STAFF',
+    'SUPERVISOR',
+    'FOREMAN',
+    'ENGINEER',
+    'SAFETY OFFICER',
+  ];
+  List<String> noLongShoesDesignations = ['LABOUR', 'LABOR', 'UIG LABOUR', 'UIG LAOUBER'];
+  List<String> deletedPpeEmployeeIds = [];
+  List<String> deletedPpeRequestIds = [];
+  List<String> deletedPpeDesignations = [];
+
+  final List<String> coverallSizes = ['S', 'M', 'L', 'XL', '2XL', '3XL', '4XL', '5XL'];
+  final List<String> shoeSizes = ['39', '40', '41', '42', '43', '44', '45'];
+
+  String _ppeReqSearch = '';
+  String _ppeStatusFilter = 'ALL';
+  String _ppeEmpSearch = '';
+  String _jpPpeSearch = '';
 
   List<String> deletedItemIds = [], deletedJpIds = [], deletedTxIds = [], deletedReqIds = [], deletedJpReqIds = [];
   String? touchedId;
@@ -649,6 +792,23 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
           deletedReqIds = _parseRemoteStringList(data['deletedReqIds']);
           deletedJpReqIds = _parseRemoteStringList(data['deletedJpReqIds']);
 
+          ppeEmployees = _parseRemoteList(data['ppeEmployees']).map((x) => PpeEmployee.fromMap(x)).toList();
+          ppeRequests = _parseRemoteList(data['ppeRequests']).map((x) => PpeRequest.fromMap(x)).toList();
+          deletedPpeEmployeeIds = _parseRemoteStringList(data['deletedPpeEmployeeIds']);
+          deletedPpeRequestIds = _parseRemoteStringList(data['deletedPpeRequestIds']);
+          deletedPpeDesignations = _parseRemoteStringList(data['deletedPpeDesignations']);
+          final savedDesigs = _parseRemoteStringList(data['ppeDesignations']);
+          if (savedDesigs.isNotEmpty) {
+            ppeDesignations = savedDesigs.toSet().toList();
+          }
+          final savedNoLong = _parseRemoteStringList(data['noLongShoesDesignations']);
+          if (savedNoLong.isNotEmpty) {
+            noLongShoesDesignations = savedNoLong.toSet().toList();
+          }
+          ppeEmployees.removeWhere((e) => deletedPpeEmployeeIds.contains(e.id));
+          ppeRequests.removeWhere((r) => deletedPpeRequestIds.contains(r.id));
+          ppeDesignations.removeWhere((d) => deletedPpeDesignations.contains(d));
+
           if (data['storePassword'] != null) _storePassword = data['storePassword'].toString();
           if (data['managementPin'] != null) _managementPin = data['managementPin'].toString();
           if (data['recoveryKey'] != null && data['recoveryKey'].toString().trim().isNotEmpty) {
@@ -723,6 +883,13 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
         'deletedTxIds': deletedTxIds,
         'deletedReqIds': deletedReqIds,
         'deletedJpReqIds': deletedJpReqIds,
+        'ppeEmployees': ppeEmployees.map((x) => x.toMap()).toList(),
+        'ppeRequests': ppeRequests.map((x) => x.toMap()).toList(),
+        'ppeDesignations': ppeDesignations,
+        'noLongShoesDesignations': noLongShoesDesignations,
+        'deletedPpeEmployeeIds': deletedPpeEmployeeIds,
+        'deletedPpeRequestIds': deletedPpeRequestIds,
+        'deletedPpeDesignations': deletedPpeDesignations,
         'storePassword': _storePassword,
         'managementPin': _managementPin,
         'recoveryKey': _recoveryKey,
@@ -746,10 +913,6 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
     }
     return stock;
   }
-
-  // =====================================================================
-  // PROFESSIONAL EXCEL (.xlsx) & PDF (.pdf) EXPORT ENGINE
-  // =====================================================================
 
   String _fmtPrettyDate(String raw) {
     final dt = DateTime.tryParse(raw.trim());
@@ -782,7 +945,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
 
   bool _isRedStatus(String val) {
     final u = val.toUpperCase();
-    return u.contains('OVER 10 DAYS') || u.contains('OUT OF STOCK') || u.contains('PENDING RETURN') || u.contains('OVERDUE');
+    return u.contains('OVER 10 DAYS') || u.contains('OUT OF STOCK') || u.contains('PENDING RETURN') || u.contains('OVERDUE') || u == 'NOT ELIGIBLE';
   }
 
   bool _isGreenStatus(String val) {
@@ -1199,6 +1362,17 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
           deletedReqIds = {...deletedReqIds, ..._parseRemoteStringList(decoded['deletedReqIds'])}.toList();
           deletedJpReqIds = {...deletedJpReqIds, ..._parseRemoteStringList(decoded['deletedJpReqIds'])}.toList();
 
+          final remoteDelPpeEmp = _parseRemoteStringList(decoded['deletedPpeEmployeeIds']);
+          final localActivePpeEmp = ppeEmployees.map((e) => e.id).toSet();
+          deletedPpeEmployeeIds = {...deletedPpeEmployeeIds, ...remoteDelPpeEmp}.where((id) => !localActivePpeEmp.contains(id)).toList();
+
+          final remoteDelPpeReq = _parseRemoteStringList(decoded['deletedPpeRequestIds']);
+          final localActivePpeReq = ppeRequests.map((r) => r.id).toSet();
+          deletedPpeRequestIds = {...deletedPpeRequestIds, ...remoteDelPpeReq}.where((id) => !localActivePpeReq.contains(id)).toList();
+
+          final remoteDelDesig = _parseRemoteStringList(decoded['deletedPpeDesignations']);
+          deletedPpeDesignations = {...deletedPpeDesignations, ...remoteDelDesig}.where((d) => !ppeDesignations.contains(d)).toList();
+
           final localCat = {for (var i in catalog) i.id: i}..removeWhere((id, _) => deletedItemIds.contains(id));
           for (var r in _parseRemoteList(decoded['catalog'])) {
             final item = CatalogItem.fromMap(r);
@@ -1256,10 +1430,41 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
             }
           }
 
-          if (hasEditedOrNew && _activeRole == 'STORE' && mounted) {
+          final localPpeEmp = {for (var e in ppeEmployees) e.id: e}..removeWhere((id, _) => deletedPpeEmployeeIds.contains(id));
+          for (var r in _parseRemoteList(decoded['ppeEmployees'])) {
+            final emp = PpeEmployee.fromMap(r);
+            if (!deletedPpeEmployeeIds.contains(emp.id)) {
+              if (!localPpeEmp.containsKey(emp.id) || _isRemoteNewer(emp.updatedAt, localPpeEmp[emp.id]!.updatedAt)) {
+                localPpeEmp[emp.id] = emp;
+              }
+            }
+          }
+
+          final localPpeReq = {for (var p in ppeRequests) p.id: p}..removeWhere((id, _) => deletedPpeRequestIds.contains(id));
+          bool hasNewPpe = false;
+          for (var r in _parseRemoteList(decoded['ppeRequests'])) {
+            final pr = PpeRequest.fromMap(r);
+            if (!deletedPpeRequestIds.contains(pr.id)) {
+              if (!localPpeReq.containsKey(pr.id)) {
+                if (pr.requestedByRole == 'JP') hasNewPpe = true;
+                localPpeReq[pr.id] = pr;
+              } else if (_isRemoteNewer(pr.updatedAt, localPpeReq[pr.id]!.updatedAt)) {
+                localPpeReq[pr.id] = pr;
+              }
+            }
+          }
+
+          final combinedDesigs = {...ppeDesignations, ..._parseRemoteStringList(decoded['ppeDesignations'])}.toList();
+          combinedDesigs.removeWhere((d) => deletedPpeDesignations.contains(d));
+          final combinedNoLong = {...noLongShoesDesignations, ..._parseRemoteStringList(decoded['noLongShoesDesignations'])}.toList();
+
+          if ((hasEditedOrNew || hasNewPpe) && _activeRole == 'STORE' && mounted) {
             SystemSound.play(SystemSoundType.alert);
             ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(backgroundColor: Color(0xFFF25F22), content: Text('Alert: A JP Requisition has been submitted or updated!')),
+              SnackBar(
+                backgroundColor: const Color(0xFFF25F22),
+                content: Text(hasNewPpe ? 'Alert: New PPE / Coverall Request received from JP!' : 'Alert: A JP Requisition has been submitted or updated!'),
+              ),
             );
           }
 
@@ -1270,6 +1475,10 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
               transactions = localTx.values.toList();
               requisitions = localReq.values.toList();
               jpRequisitions = localJpReq.values.toList();
+              ppeEmployees = localPpeEmp.values.toList();
+              ppeRequests = localPpeReq.values.toList();
+              ppeDesignations = combinedDesigs;
+              noLongShoesDesignations = combinedNoLong;
 
               final remoteSecTime = decoded['securityUpdatedAt']?.toString() ?? '';
               if (remoteSecTime.isNotEmpty && _isRemoteNewer(remoteSecTime, _securityUpdatedAt)) {
@@ -1318,6 +1527,13 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
               'deletedTxIds': deletedTxIds,
               'deletedReqIds': deletedReqIds,
               'deletedJpReqIds': deletedJpReqIds,
+              'ppeEmployees': ppeEmployees.map((x) => x.toMap()).toList(),
+              'ppeRequests': ppeRequests.map((x) => x.toMap()).toList(),
+              'ppeDesignations': ppeDesignations,
+              'noLongShoesDesignations': noLongShoesDesignations,
+              'deletedPpeEmployeeIds': deletedPpeEmployeeIds,
+              'deletedPpeRequestIds': deletedPpeRequestIds,
+              'deletedPpeDesignations': deletedPpeDesignations,
               if (_securityUpdatedAt.isNotEmpty) 'storePassword': _storePassword,
               if (_securityUpdatedAt.isNotEmpty) 'managementPin': _managementPin,
               if (_securityUpdatedAt.isNotEmpty) 'recoveryKey': _recoveryKey,
@@ -1450,7 +1666,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
               const SizedBox(height: 24),
               _buildRoleCard(
                 title: 'Store Keeper Admin',
-                subtitle: 'Full store inventory, dispatch & accounts',
+                subtitle: 'Full store inventory, dispatch, PPE & accounts',
                 icon: Icons.admin_panel_settings,
                 color: Colors.blueAccent,
                 onTap: () async {
@@ -1465,7 +1681,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
               const SizedBox(height: 12),
               _buildRoleCard(
                 title: 'JP / Site Operator',
-                subtitle: 'Create site requisitions & view issued material',
+                subtitle: 'Create site & PPE requisitions & view issued material',
                 icon: Icons.engineering,
                 color: const Color(0xFFF25F22),
                 onTap: _openJpLoginDialog,
@@ -1793,9 +2009,1620 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
       },
     );
   }
-// ======== PART 1 END (PASTE PART 2 DIRECTLY BELOW THIS LINE) ========
+
+// =====================================================================
+// PPE / COVERALL & SHOES HELPER ENGINE (FUZZY SEARCH, COUNTER, EXCEL)
+// =====================================================================
+
+  bool _isLabourDesignation(String desig) {
+    final u = desig.trim().toUpperCase();
+    if (noLongShoesDesignations.any((d) => d.trim().toUpperCase() == u)) return true;
+    return u.contains('LABOUR') || u.contains('LABOR') || u.contains('LAOUBER');
+  }
+
+  int _levenshtein(String a, String b) {
+    if (a == b) return 0;
+    if (a.isEmpty) return b.length;
+    if (b.isEmpty) return a.length;
+    List<int> prev = List.generate(b.length + 1, (i) => i);
+    for (int i = 0; i < a.length; i++) {
+      List<int> curr = List.filled(b.length + 1, 0);
+      curr[0] = i + 1;
+      for (int j = 0; j < b.length; j++) {
+        int cost = a[i] == b[j] ? 0 : 1;
+        curr[j + 1] = math.min(math.min(curr[j] + 1, prev[j + 1] + 1), prev[j] + cost);
+      }
+      prev = curr;
+    }
+    return prev[b.length];
+  }
+
+  String _phoneticNorm(String s) {
+    return s
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9\s]'), '')
+        .replaceAll(RegExp(r'(.)\1+'), r'$1')
+        .replaceAll('ph', 'f')
+        .replaceAll('ee', 'i')
+        .replaceAll('oo', 'u')
+        .trim();
+  }
+
+  List<PpeEmployee> _searchPpeEmployees(String query) {
+    final q = query.trim().toLowerCase();
+    if (q.isEmpty) {
+      final list = List<PpeEmployee>.from(ppeEmployees);
+      list.sort((a, b) => a.name.compareTo(b.name));
+      return list;
+    }
+
+    final qWords = q.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+    final qPhon = _phoneticNorm(q);
+    final List<MapEntry<PpeEmployee, double>> scored = [];
+
+    for (var emp in ppeEmployees) {
+      final nameLower = emp.name.toLowerCase();
+      final desigLower = emp.designation.toLowerCase();
+      final namePhon = _phoneticNorm(emp.name);
+      final nameWords = nameLower.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+
+      double score = 0.0;
+      if (nameLower == q) {
+        score = 100.0;
+      } else if (nameLower.startsWith(q)) {
+        score = 92.0;
+      } else if (nameLower.contains(q)) {
+        score = 84.0;
+      } else if (qPhon.isNotEmpty && namePhon.contains(qPhon)) {
+        score = 78.0;
+      } else if (qWords.isNotEmpty && qWords.every((qw) => nameLower.contains(qw) || desigLower.contains(qw))) {
+        score = 75.0;
+      } else {
+        double bestWordMatch = 0.0;
+        for (var qw in qWords) {
+          final qwPhon = _phoneticNorm(qw);
+          for (var nw in nameWords) {
+            if (nw.startsWith(qw)) {
+              bestWordMatch = math.max(bestWordMatch, 70.0);
+            } else {
+              final dist = _levenshtein(qw, nw);
+              final distPhon = _levenshtein(qwPhon, _phoneticNorm(nw));
+              final minD = math.min(dist, distPhon);
+              final maxLen = math.max(qw.length, nw.length);
+              if (maxLen > 0) {
+                final sim = 1.0 - (minD / maxLen);
+                if (sim >= 0.45 || minD <= 2) {
+                  bestWordMatch = math.max(bestWordMatch, sim * 68.0);
+                }
+              }
+            }
+          }
+        }
+        final fullDist = _levenshtein(qPhon, namePhon);
+        final fullMax = math.max(qPhon.length, namePhon.length);
+        if (fullMax > 0) {
+          final fullSim = 1.0 - (fullDist / fullMax);
+          if (fullSim >= 0.45) {
+            bestWordMatch = math.max(bestWordMatch, fullSim * 65.0);
+          }
+        }
+        score = bestWordMatch;
+      }
+
+      if (score > 25.0) {
+        scored.add(MapEntry(emp, score));
+      }
+    }
+
+    scored.sort((a, b) => b.value.compareTo(a.value));
+    return scored.map((e) => e.key).toList();
+  }
+
+  String _formatDurationSince(String dateStr) {
+    final dt = DateTime.tryParse(dateStr.trim());
+    if (dt == null) return '';
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final start = DateTime(dt.year, dt.month, dt.day);
+    if (start.isAfter(today)) return '0 Days';
+
+    int months = (today.year - start.year) * 12 + (today.month - start.month);
+    DateTime shifted = DateTime(start.year, start.month + months, start.day);
+    if (shifted.isAfter(today)) {
+      months--;
+      shifted = DateTime(start.year, start.month + months, start.day);
+    }
+    int days = today.difference(shifted).inDays;
+
+    if (months <= 0 && days <= 0) return 'Today';
+    final List<String> parts = [];
+    if (months > 0) parts.add('$months ${months == 1 ? "Month" : "Months"}');
+    if (days > 0) parts.add('$days ${days == 1 ? "Day" : "Days"}');
+    return '${parts.join(" ")} ago';
+  }
+
+  List<String> _getEmployeeLastCollectionHistory(String employeeId, {String? excludeRequestId}) {
+    final collectedList = ppeRequests.where((r) {
+      if (r.employeeId != employeeId) return false;
+      if (excludeRequestId != null && r.id == excludeRequestId) return false;
+      return r.status == 'Collected' && (r.collectedAt.isNotEmpty || r.receivingDate.isNotEmpty);
+    }).toList();
+
+    if (collectedList.isEmpty) return [];
+
+    collectedList.sort((a, b) {
+      final da = a.collectedAt.isNotEmpty ? a.collectedAt : a.receivingDate;
+      final db = b.collectedAt.isNotEmpty ? b.collectedAt : b.receivingDate;
+      return db.compareTo(da);
+    });
+
+    final Map<String, String> itemLatest = {};
+    for (var r in collectedList) {
+      final cDate = r.collectedAt.isNotEmpty ? r.collectedAt : r.receivingDate;
+      final dur = _formatDurationSince(cDate);
+      final prettyD = _fmtPrettyDate(cDate);
+      void record(String label) {
+        itemLatest.putIfAbsent(label, () => '$label: $prettyD ($dur)');
+      }
+
+      if (r.coverallQty > 0) record('Coverall (${r.coverallSize})');
+      if (r.shoesQty > 0) record('Shoes (${r.shoesSize}${r.isLongShoes ? " Long" : ""})');
+      if (r.helmetQty > 0) record('Safety Helmet');
+      if (r.gogglesQty > 0) record('Safety Goggles');
+      if (r.eebaQty > 0) record('EEBA');
+      if (r.monitorQty > 0) record('H2S Monitor');
+    }
+
+    return itemLatest.values.toList();
+  }
+
+  String _formatPpeItemsLine(PpeRequest r) {
+    final List<String> items = [];
+    if (r.helmetQty > 0) items.add('Helmet: ${_fmtQty(r.helmetQty)}');
+    if (r.coverallQty > 0) items.add('Coverall: ${_fmtQty(r.coverallQty)} (${r.coverallSize})');
+    if (r.shoesQty > 0) items.add('Shoes: ${_fmtQty(r.shoesQty)} (${r.shoesSize}${r.isLongShoes ? " LONG" : ""})');
+    if (r.gogglesQty > 0) items.add('Goggles: ${_fmtQty(r.gogglesQty)}');
+    if (r.eebaQty > 0) items.add('EEBA: ${_fmtQty(r.eebaQty)}');
+    if (r.monitorQty > 0) items.add('Monitor: ${_fmtQty(r.monitorQty)}');
+    return items.join('  |  ');
+  }
+
+  Color _ppeStatusColor(String status) {
+    switch (status) {
+      case 'Approved':
+        return Colors.blue.shade700;
+      case 'Not Eligible':
+        return Colors.red.shade700;
+      case 'Collected':
+        return Colors.green.shade700;
+      default:
+        return Colors.orange.shade800;
+    }
+  }
+
+  Future<void> _exportPpeExcelSheet(List<PpeRequest> list) async {
+    if (list.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('No PPE requests to export!')));
+      return;
+    }
+    final dir = await _promptFolderSelection();
+    if (dir == null) return;
+
+    final excel = xls.Excel.createExcel();
+    final defaultSheet = excel.getDefaultSheet() ?? 'Sheet1';
+    excel.rename(defaultSheet, 'PPE Request');
+    final sheet = excel['PPE Request'];
+
+    final bool hasGoggles = list.any((r) => r.gogglesQty > 0);
+    final bool hasRemarks = list.any((r) => r.remarks.trim().isNotEmpty);
+
+    final List<String> headers = [
+      'SRL. NO.',
+      'REQUESTING DATE',
+      'EMPLOYEE NAME',
+      'DESIGNATION',
+      'SAFETY HELMET',
+      'COVERALL',
+      'COVERALL SIZE',
+      'SAFETY SHOES',
+      'SHOES SIZE',
+      if (hasGoggles) 'SAFETY GOGGLES',
+      'EEBA',
+      'MONITOR',
+      'RECEIVING DATE',
+      'SIGNATURE',
+      if (hasRemarks) 'REMARKS',
+    ];
+
+    final List<double> colWidths = [
+      9,
+      16,
+      36,
+      20,
+      15,
+      11,
+      15,
+      14,
+      18,
+      if (hasGoggles) 15,
+      10,
+      11,
+      16,
+      18,
+      if (hasRemarks) 28,
+    ];
+
+    for (int c = 0; c < colWidths.length; c++) {
+      sheet.setColumnWidth(c, colWidths[c]);
+    }
+
+    final fontFam = xls.getFontFamily(xls.FontFamily.Calibri);
+    final darkHeaderBg = xls.ExcelColor.fromHexString('#1F2937');
+    final goldText = xls.ExcelColor.fromHexString('#FDE047');
+    final recHeaderBg = xls.ExcelColor.fromHexString('#1E3A8A');
+    final recHeaderText = xls.ExcelColor.fromHexString('#DBEAFE');
+    final creamBg = xls.ExcelColor.fromHexString('#FFF2CC');
+    final borderHex = xls.ExcelColor.fromHexString('#475569');
+    final blackText = xls.ExcelColor.fromHexString('#000000');
+    final redBg = xls.ExcelColor.fromHexString('#DC2626');
+    final whiteText = xls.ExcelColor.fromHexString('#FFFFFF');
+    final collectedBg = xls.ExcelColor.fromHexString('#DCE6F1');
+    final approvedBg = xls.ExcelColor.fromHexString('#E2EFDA');
+    final greenText = xls.ExcelColor.fromHexString('#15803D');
+
+    final int recColIdx = headers.indexOf('RECEIVING DATE');
+
+    sheet.setRowHeight(0, 30);
+    for (int c = 0; c < headers.length; c++) {
+      final cell = sheet.cell(xls.CellIndex.indexByColumnRow(columnIndex: c, rowIndex: 0));
+      cell.value = xls.TextCellValue(headers[c]);
+      final isRecCol = (c == recColIdx);
+      cell.cellStyle = xls.CellStyle(
+        backgroundColorHex: isRecCol ? recHeaderBg : darkHeaderBg,
+        fontColorHex: isRecCol ? recHeaderText : goldText,
+        bold: true,
+        fontSize: 10,
+        fontFamily: fontFam,
+        horizontalAlign: xls.HorizontalAlign.Center,
+        verticalAlign: xls.VerticalAlign.Center,
+        textWrapping: xls.TextWrapping.WrapText,
+        topBorder: xls.Border(borderStyle: xls.BorderStyle.Thin, borderColorHex: borderHex),
+        bottomBorder: xls.Border(borderStyle: xls.BorderStyle.Medium, borderColorHex: borderHex),
+        leftBorder: xls.Border(borderStyle: xls.BorderStyle.Thin, borderColorHex: borderHex),
+        rightBorder: xls.Border(borderStyle: xls.BorderStyle.Thin, borderColorHex: borderHex),
+      );
+    }
+
+    final exportRows = List<PpeRequest>.from(list);
+    for (int i = 0; i < exportRows.length; i++) {
+      final req = exportRows[i];
+      final rIdx = i + 1;
+      sheet.setRowHeight(rIdx, 22);
+
+      final String shoesSizeStr = req.shoesQty > 0
+          ? '${req.shoesSize}${req.isLongShoes ? " LONG SHOES" : ""}'
+          : '';
+
+      String recCellVal = '';
+      if (req.status == 'Not Eligible') {
+        recCellVal = 'NOT ELIGIBLE';
+      } else if (req.status == 'Collected') {
+        final d = req.receivingDate.isNotEmpty ? req.receivingDate : req.collectedAt;
+        recCellVal = d.isNotEmpty ? _fmtPrettyDate(d) : 'COLLECTED';
+      } else if (req.status == 'Approved') {
+        recCellVal = req.receivingDate.isNotEmpty ? _fmtPrettyDate(req.receivingDate) : 'APPROVED';
+      }
+
+      final List<String> vals = [
+        '${i + 1}',
+        _fmtPrettyDate(req.requestDate),
+        req.employeeName.toUpperCase(),
+        req.designation.toUpperCase(),
+        req.helmetQty > 0 ? _fmtQty(req.helmetQty) : '',
+        req.coverallQty > 0 ? _fmtQty(req.coverallQty) : '',
+        req.coverallQty > 0 ? req.coverallSize : '',
+        req.shoesQty > 0 ? _fmtQty(req.shoesQty) : '',
+        shoesSizeStr,
+        if (hasGoggles) (req.gogglesQty > 0 ? _fmtQty(req.gogglesQty) : ''),
+        req.eebaQty > 0 ? _fmtQty(req.eebaQty) : '',
+        req.monitorQty > 0 ? _fmtQty(req.monitorQty) : '',
+        recCellVal,
+        '',
+        if (hasRemarks) req.remarks.toUpperCase(),
+      ];
+
+      for (int c = 0; c < headers.length; c++) {
+        final cell = sheet.cell(xls.CellIndex.indexByColumnRow(columnIndex: c, rowIndex: rIdx));
+        cell.value = xls.TextCellValue(vals[c]);
+
+        xls.ExcelColor cellBg = creamBg;
+        xls.ExcelColor cellFg = blackText;
+        bool isBold = false;
+
+        if (c == recColIdx) {
+          if (req.status == 'Not Eligible') {
+            cellBg = redBg;
+            cellFg = whiteText;
+            isBold = true;
+          } else if (req.status == 'Collected') {
+            cellBg = collectedBg;
+            cellFg = blackText;
+          } else if (req.status == 'Approved') {
+            cellBg = approvedBg;
+            cellFg = greenText;
+            isBold = true;
+          }
+        }
+
+        cell.cellStyle = xls.CellStyle(
+          backgroundColorHex: cellBg,
+          fontColorHex: cellFg,
+          bold: isBold,
+          fontSize: 10,
+          fontFamily: fontFam,
+          horizontalAlign: (c == 2 || (hasRemarks && c == headers.length - 1)) ? xls.HorizontalAlign.Left : xls.HorizontalAlign.Center,
+          verticalAlign: xls.VerticalAlign.Center,
+          textWrapping: xls.TextWrapping.WrapText,
+          topBorder: xls.Border(borderStyle: xls.BorderStyle.Thin, borderColorHex: borderHex),
+          bottomBorder: xls.Border(borderStyle: xls.BorderStyle.Thin, borderColorHex: borderHex),
+          leftBorder: xls.Border(borderStyle: xls.BorderStyle.Thin, borderColorHex: borderHex),
+          rightBorder: xls.Border(borderStyle: xls.BorderStyle.Thin, borderColorHex: borderHex),
+        );
+      }
+    }
+
+    final nowStr = DateFormat('yyyyMMdd_HHmm').format(DateTime.now());
+    final bytes = excel.save();
+    final file = File('${dir.path}/Habshan_PPE_Request_$nowStr.xlsx');
+    if (bytes != null) {
+      await file.writeAsBytes(bytes, flush: true);
+    }
+    _showExportSuccessDialog('Habshan PPE Excel (.xlsx) Ready', file.path);
+  }
+
+// ======== PART 1 END (REPLY "PART 2" FOR REMAINING CODE) ========
   // =====================================================================
-// CENTRAL STORE REQUISITIONS (OUTWARD TOOLS + RETURN REQUESTS + SHORTAGES)
+// SAARI GENERAL STORE - COMPLETE CODE (PART 2 OF 2)
+// =====================================================================
+
+  Future<void> _openPpeRequestDialog({required bool isStorePortal, PpeRequest? existingReq}) async {
+    final bool isEdit = existingReq != null;
+
+    if (!isStorePortal && isEdit && existingReq.isSentToHabshan) {
+      showDialog(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Row(
+            children: [
+              Icon(Icons.lock, color: Colors.red),
+              SizedBox(width: 8),
+              Expanded(child: Text('Request Locked', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16))),
+            ],
+          ),
+          content: const Text(
+            'This request has already been sent to Habshan PPE Store and cannot be modified. Please create a new request for this employee.',
+            style: TextStyle(fontSize: 13),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+            ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFF25F22), foregroundColor: Colors.white),
+              icon: const Icon(Icons.add, size: 16),
+              label: const Text('Create New Request'),
+              onPressed: () {
+                Navigator.pop(ctx);
+                _openPpeRequestDialog(isStorePortal: false);
+              },
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+
+    if (ppeEmployees.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            isStorePortal
+                ? 'Pehle "Staff & Workers" tab mein workers ke correct names add karein!'
+                : 'Abhi Store Admin ne Staff & Workers list add nahi ki hai.',
+          ),
+        ),
+      );
+      return;
+    }
+
+    PpeEmployee? selectedEmp = isEdit
+        ? (ppeEmployees.where((e) => e.id == existingReq.employeeId).firstOrNull ??
+            PpeEmployee(id: existingReq.employeeId, name: existingReq.employeeName, designation: existingReq.designation, updatedAt: ''))
+        : null;
+
+    final nameSearchCtrl = TextEditingController(text: isEdit ? existingReq.employeeName : '');
+    String reqDate = isEdit ? existingReq.requestDate : DateFormat('yyyy-MM-dd').format(DateTime.now());
+
+    double helmetQty = isEdit ? existingReq.helmetQty : 0;
+    double coverallQty = isEdit ? existingReq.coverallQty : 0;
+    String coverallSize = isEdit && coverallSizes.contains(existingReq.coverallSize) ? existingReq.coverallSize : 'L';
+    double shoesQty = isEdit ? existingReq.shoesQty : 0;
+    String shoesSize = isEdit && shoeSizes.contains(existingReq.shoesSize) ? existingReq.shoesSize : '42';
+    bool isLongShoes = isEdit ? existingReq.isLongShoes : false;
+    double gogglesQty = isEdit ? existingReq.gogglesQty : 0;
+    double eebaQty = isEdit ? existingReq.eebaQty : 0;
+    double monitorQty = isEdit ? existingReq.monitorQty : 0;
+    final remarksCtrl = TextEditingController(text: isEdit ? existingReq.remarks : '');
+
+    if (!mounted) return;
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (ctx) => StatefulBuilder(
+          builder: (context, setDState) {
+            final suggestions = selectedEmp == null ? _searchPpeEmployees(nameSearchCtrl.text) : <PpeEmployee>[];
+            final bool showLongShoesOption = selectedEmp != null && !_isLabourDesignation(selectedEmp!.designation);
+            if (!showLongShoesOption) isLongShoes = false;
+            final lastHistory = selectedEmp != null
+                ? _getEmployeeLastCollectionHistory(selectedEmp!.id, excludeRequestId: isEdit ? existingReq.id : null)
+                : <String>[];
+
+            Widget qtyRow(String title, double val, ValueChanged<double> onChanged, {Widget? extra}) {
+              return Container(
+                margin: const EdgeInsets.only(bottom: 8),
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: val > 0 ? const Color(0xFFFFF7ED) : Colors.white,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: val > 0 ? const Color(0xFFF25F22) : Colors.black12),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Expanded(
+                          child: Text(
+                            title,
+                            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: val > 0 ? const Color(0xFF0B2545) : Colors.black87),
+                          ),
+                        ),
+                        Row(
+                          children: [
+                            IconButton(
+                              constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                              padding: EdgeInsets.zero,
+                              icon: const Icon(Icons.remove_circle, color: Colors.red, size: 22),
+                              onPressed: () {
+                                if (val > 0) onChanged(val - 1);
+                              },
+                            ),
+                            Container(
+                              width: 42,
+                              alignment: Alignment.center,
+                              child: Text(_fmtQty(val), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                            ),
+                            IconButton(
+                              constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                              padding: EdgeInsets.zero,
+                              icon: const Icon(Icons.add_circle, color: Colors.green, size: 22),
+                              onPressed: () => onChanged(val + 1),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                    if (extra != null && val > 0) ...[
+                      const Divider(height: 10),
+                      extra,
+                    ],
+                  ],
+                ),
+              );
+            }
+
+            return Scaffold(
+              appBar: AppBar(
+                backgroundColor: const Color(0xFF0B2545),
+                foregroundColor: Colors.white,
+                title: Text(isEdit ? 'Edit PPE Request' : 'New PPE / Coverall Request', style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+              ),
+              body: SafeArea(
+                child: ListView(
+                  padding: const EdgeInsets.all(12),
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      decoration: BoxDecoration(color: const Color(0xFFEFF6FF), borderRadius: BorderRadius.circular(8)),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text('Requesting Date: ${_fmtPrettyDate(reqDate)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0B2545))),
+                          TextButton.icon(
+                            icon: const Icon(Icons.calendar_today, size: 15),
+                            label: const Text('Change'),
+                            onPressed: () async {
+                              final d = await showDatePicker(context: ctx, initialDate: DateTime.tryParse(reqDate) ?? DateTime.now(), firstDate: DateTime(2020), lastDate: DateTime(2035));
+                              if (d != null) setDState(() => reqDate = DateFormat('yyyy-MM-dd').format(d));
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    if (selectedEmp == null) ...[
+                      TextField(
+                        controller: nameSearchCtrl,
+                        autofocus: true,
+                        decoration: const InputDecoration(
+                          prefixIcon: Icon(Icons.person_search),
+                          labelText: 'Search Employee / Worker Name *',
+                          hintText: 'Adha ya thoda galat naam likhein — sahi naam aa jayenge...',
+                        ),
+                        onChanged: (_) => setDState(() {}),
+                      ),
+                      const SizedBox(height: 6),
+                      Container(
+                        constraints: const BoxConstraints(maxHeight: 240),
+                        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(8), border: Border.all(color: Colors.black12)),
+                        child: suggestions.isEmpty
+                            ? const Padding(
+                                padding: EdgeInsets.all(16),
+                                child: Text('Koi milta-julta naam nahi mila. Sahi spelling try karein ya Store List check karein.', style: TextStyle(color: Colors.red, fontSize: 12)),
+                              )
+                            : ListView.separated(
+                                shrinkWrap: true,
+                                itemCount: suggestions.length,
+                                separatorBuilder: (_, __) => const Divider(height: 1),
+                                itemBuilder: (_, i) {
+                                  final emp = suggestions[i];
+                                  final empHist = _getEmployeeLastCollectionHistory(emp.id);
+                                  return ListTile(
+                                    dense: true,
+                                    leading: const CircleAvatar(radius: 16, backgroundColor: Color(0xFF0B2545), child: Icon(Icons.person, size: 16, color: Colors.white)),
+                                    title: Text(emp.name, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                                    subtitle: Text(
+                                      'Designation: ${emp.designation}${empHist.isNotEmpty ? "\nLast: ${empHist.first}" : ""}',
+                                      style: const TextStyle(fontSize: 11),
+                                    ),
+                                    trailing: const Icon(Icons.check_circle_outline, color: Colors.green),
+                                    onTap: () => setDState(() {
+                                      selectedEmp = emp;
+                                      nameSearchCtrl.text = emp.name;
+                                    }),
+                                  );
+                                },
+                              ),
+                      ),
+                    ] else ...[
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(color: Colors.green.shade50, borderRadius: BorderRadius.circular(8), border: Border.all(color: Colors.green.shade600)),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.verified_user, color: Colors.green, size: 24),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(selectedEmp!.name, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF0B2545))),
+                                  Text('Designation: ${selectedEmp!.designation}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Colors.teal)),
+                                ],
+                              ),
+                            ),
+                            if (!isEdit)
+                              TextButton(
+                                onPressed: () => setDState(() {
+                                  selectedEmp = null;
+                                  nameSearchCtrl.clear();
+                                  isLongShoes = false;
+                                }),
+                                child: const Text('Change'),
+                              ),
+                          ],
+                        ),
+                      ),
+                      if (lastHistory.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        Container(
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(color: Colors.amber.shade50, borderRadius: BorderRadius.circular(8), border: Border.all(color: Colors.amber.shade700)),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Row(
+                                children: [
+                                  Icon(Icons.history, size: 16, color: Color(0xFFB45309)),
+                                  SizedBox(width: 6),
+                                  Text('Previous Collected History (App Only):', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5, color: Color(0xFFB45309))),
+                                ],
+                              ),
+                              const SizedBox(height: 4),
+                              ...lastHistory.map((h) => Text('• $h', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Colors.black87))),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ],
+                    const SizedBox(height: 12),
+                    const Text('Select PPE Items & Sizes:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF0B2545))),
+                    const SizedBox(height: 8),
+                    qtyRow(
+                      'Coverall',
+                      coverallQty,
+                      (v) => setDState(() => coverallQty = v),
+                      extra: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text('Coverall Size:', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                          const SizedBox(height: 4),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 4,
+                            children: coverallSizes.map((sz) {
+                              final sel = (coverallSize == sz);
+                              return ChoiceChip(
+                                label: Text(sz, style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: sel ? Colors.white : Colors.black87)),
+                                selected: sel,
+                                selectedColor: const Color(0xFF0B2545),
+                                onSelected: (_) => setDState(() => coverallSize = sz),
+                              );
+                            }).toList(),
+                          ),
+                        ],
+                      ),
+                    ),
+                    qtyRow(
+                      'Safety Shoes',
+                      shoesQty,
+                      (v) => setDState(() => shoesQty = v),
+                      extra: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text('Shoes Size (39 - 45):', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                          const SizedBox(height: 4),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 4,
+                            children: shoeSizes.map((sz) {
+                              final sel = (shoesSize == sz);
+                              return ChoiceChip(
+                                label: Text(sz, style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: sel ? Colors.white : Colors.black87)),
+                                selected: sel,
+                                selectedColor: const Color(0xFF0B2545),
+                                onSelected: (_) => setDState(() => shoesSize = sz),
+                              );
+                            }).toList(),
+                          ),
+                          if (showLongShoesOption) ...[
+                            const SizedBox(height: 6),
+                            SwitchListTile(
+                              contentPadding: EdgeInsets.zero,
+                              dense: true,
+                              activeColor: const Color(0xFFF25F22),
+                              title: const Text('Long Shoes Required?', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF0B2545))),
+                              subtitle: Text('Available for ${selectedEmp!.designation}', style: const TextStyle(fontSize: 10)),
+                              value: isLongShoes,
+                              onChanged: (v) => setDState(() => isLongShoes = v),
+                            ),
+                          ] else if (selectedEmp != null) ...[
+                            const SizedBox(height: 6),
+                            Text('Note: Long Shoes option Labour ke liye available nahi hai.', style: TextStyle(fontSize: 10.5, color: Colors.grey.shade700, fontStyle: FontStyle.italic)),
+                          ],
+                        ],
+                      ),
+                    ),
+                    qtyRow('Safety Helmet', helmetQty, (v) => setDState(() => helmetQty = v)),
+                    qtyRow('Safety Goggles', gogglesQty, (v) => setDState(() => gogglesQty = v)),
+                    qtyRow('H2S Monitor', monitorQty, (v) => setDState(() => monitorQty = v)),
+                    qtyRow('EEBA', eebaQty, (v) => setDState(() => eebaQty = v)),
+                    const SizedBox(height: 6),
+                    TextField(
+                      controller: remarksCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Remarks / Reason (Optional)',
+                        hintText: 'e.g. Coverall got torn / Supervisor instruction',
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFFF25F22),
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                      ),
+                      icon: const Icon(Icons.save),
+                      label: Text(isEdit ? 'UPDATE PPE REQUEST' : 'SUBMIT PPE REQUEST', style: const TextStyle(fontWeight: FontWeight.bold)),
+                      onPressed: () {
+                        if (selectedEmp == null) {
+                          ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(backgroundColor: Colors.red, content: Text('Please search and select a verified Employee Name first!')));
+                          return;
+                        }
+                        if (helmetQty <= 0 && coverallQty <= 0 && shoesQty <= 0 && gogglesQty <= 0 && eebaQty <= 0 && monitorQty <= 0) {
+                          ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(backgroundColor: Colors.red, content: Text('Kam az kam 1 PPE item (Coverall, Shoes, Helmet, Goggles, EEBA, Monitor) select karein!')));
+                          return;
+                        }
+
+                        final nowIso = DateTime.now().toIso8601String();
+                        setState(() {
+                          if (isEdit) {
+                            existingReq.requestDate = reqDate;
+                            existingReq.employeeId = selectedEmp!.id;
+                            existingReq.employeeName = selectedEmp!.name;
+                            existingReq.designation = selectedEmp!.designation;
+                            existingReq.helmetQty = helmetQty;
+                            existingReq.coverallQty = coverallQty;
+                            existingReq.coverallSize = coverallQty > 0 ? coverallSize : '';
+                            existingReq.shoesQty = shoesQty;
+                            existingReq.shoesSize = shoesQty > 0 ? shoesSize : '';
+                            existingReq.isLongShoes = (shoesQty > 0 && showLongShoesOption) ? isLongShoes : false;
+                            existingReq.gogglesQty = gogglesQty;
+                            existingReq.eebaQty = eebaQty;
+                            existingReq.monitorQty = monitorQty;
+                            existingReq.remarks = remarksCtrl.text.trim();
+                            existingReq.updatedAt = nowIso;
+                          } else {
+                            ppeRequests.add(PpeRequest(
+                              id: const Uuid().v4(),
+                              requestDate: reqDate,
+                              employeeId: selectedEmp!.id,
+                              employeeName: selectedEmp!.name,
+                              designation: selectedEmp!.designation,
+                              requestedByRole: isStorePortal ? 'STORE' : 'JP',
+                              requestedByJp: isStorePortal ? '' : _loggedJpName,
+                              helmetQty: helmetQty,
+                              coverallQty: coverallQty,
+                              coverallSize: coverallQty > 0 ? coverallSize : '',
+                              shoesQty: shoesQty,
+                              shoesSize: shoesQty > 0 ? shoesSize : '',
+                              isLongShoes: (shoesQty > 0 && showLongShoesOption) ? isLongShoes : false,
+                              gogglesQty: gogglesQty,
+                              eebaQty: eebaQty,
+                              monitorQty: monitorQty,
+                              remarks: remarksCtrl.text.trim(),
+                              status: 'Pending',
+                              createdAt: nowIso,
+                              updatedAt: nowIso,
+                            ));
+                          }
+                        });
+                        _saveData();
+                        _syncWithCloud(silent: true);
+                        Navigator.pop(ctx);
+                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(isEdit ? 'PPE Request Updated!' : 'PPE Request Submitted!')));
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  void _openManageDesignationsDialog() {
+    final addCtrl = TextEditingController();
+    bool isLabourType = false;
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setDState) => AlertDialog(
+          title: const Text('Manage Designations', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+          content: SizedBox(
+            width: 380,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: addCtrl,
+                          decoration: const InputDecoration(labelText: 'New Designation', hintText: 'e.g. RIGGER / FITTER'),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      IconButton(
+                        icon: const Icon(Icons.add_circle, color: Color(0xFF0B2545), size: 30),
+                        onPressed: () {
+                          final d = addCtrl.text.trim().toUpperCase();
+                          if (d.isEmpty) return;
+                          if (ppeDesignations.any((x) => x.toUpperCase() == d)) return;
+                          setState(() {
+                            ppeDesignations.add(d);
+                            deletedPpeDesignations.remove(d);
+                            if (isLabourType || d.contains('LABOUR') || d.contains('LABOR')) {
+                              if (!noLongShoesDesignations.contains(d)) noLongShoesDesignations.add(d);
+                            }
+                          });
+                          setDState(() {
+                            addCtrl.clear();
+                            isLabourType = false;
+                          });
+                          _saveData();
+                          _syncWithCloud(silent: true);
+                        },
+                      ),
+                    ],
+                  ),
+                  CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    value: isLabourType,
+                    title: const Text('Labour Type? (Long Shoes option hide rakhein)', style: TextStyle(fontSize: 11)),
+                    onChanged: (v) => setDState(() => isLabourType = v ?? false),
+                  ),
+                  const Divider(),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    children: ppeDesignations.map((d) {
+                      final noLong = _isLabourDesignation(d);
+                      return Chip(
+                        label: Text('$d${noLong ? " (No Long)" : ""}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600)),
+                        deleteIcon: const Icon(Icons.close, size: 15, color: Colors.red),
+                        onDeleted: () {
+                          setState(() {
+                            ppeDesignations.remove(d);
+                            noLongShoesDesignations.remove(d);
+                            if (!deletedPpeDesignations.contains(d)) deletedPpeDesignations.add(d);
+                          });
+                          setDState(() {});
+                          _saveData();
+                          _syncWithCloud(silent: true);
+                        },
+                      );
+                    }).toList(),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Done'))],
+        ),
+      ),
+    );
+  }
+
+  void _openAddEditPpeEmployeeDialog({PpeEmployee? existingEmp}) async {
+    final bool isEdit = existingEmp != null;
+    if (isEdit && !await _authenticateStoreKeeper()) return;
+
+    final nameCtrl = TextEditingController(text: isEdit ? existingEmp.name : '');
+    String selDesig = isEdit
+        ? existingEmp.designation
+        : (ppeDesignations.isNotEmpty ? ppeDesignations.first : 'LABOUR');
+    if (!ppeDesignations.contains(selDesig)) {
+      ppeDesignations.add(selDesig);
+    }
+
+    if (!mounted) return;
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setDState) => AlertDialog(
+          title: Text(isEdit ? 'Edit Staff / Worker' : 'Add Staff / Worker', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: nameCtrl,
+                autofocus: true,
+                textCapitalization: TextCapitalization.characters,
+                decoration: const InputDecoration(labelText: 'Correct Full Name *', hintText: 'e.g. AFROJ AKHTAR'),
+              ),
+              const SizedBox(height: 10),
+              DropdownButtonFormField<String>(
+                value: selDesig,
+                items: ppeDesignations.map((d) => DropdownMenuItem(value: d, child: Text(d, style: const TextStyle(fontSize: 12)))).toList(),
+                onChanged: (v) => setDState(() => selDesig = v!),
+                decoration: const InputDecoration(labelText: 'Designation *'),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0B2545), foregroundColor: Colors.white),
+              onPressed: () {
+                final n = nameCtrl.text.trim().toUpperCase();
+                if (n.isEmpty) return;
+                final nowIso = DateTime.now().toIso8601String();
+                setState(() {
+                  if (isEdit) {
+                    existingEmp.name = n;
+                    existingEmp.designation = selDesig;
+                    existingEmp.updatedAt = nowIso;
+                    for (var pr in ppeRequests) {
+                      if (pr.employeeId == existingEmp.id) {
+                        pr.employeeName = n;
+                        pr.designation = selDesig;
+                        pr.updatedAt = nowIso;
+                      }
+                    }
+                  } else {
+                    ppeEmployees.add(PpeEmployee(id: const Uuid().v4(), name: n, designation: selDesig, updatedAt: nowIso));
+                  }
+                });
+                _saveData();
+                _syncWithCloud(silent: true);
+                Navigator.pop(ctx);
+                ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(isEdit ? 'Worker Updated!' : 'Worker Added: $n')));
+              },
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _openBulkAddPpeEmployeesDialog() {
+    final bulkCtrl = TextEditingController();
+    String defaultDesig = ppeDesignations.isNotEmpty ? ppeDesignations.first : 'LABOUR';
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setDState) => AlertDialog(
+          title: const Text('Bulk Add Staff / Workers', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Har line mein ek naam likhein ya paste karein ("Name - Designation" likh sakte hain, warna neeche wali default designation lagegi):',
+                  style: TextStyle(fontSize: 11, color: Colors.black54),
+                ),
+                const SizedBox(height: 8),
+                DropdownButtonFormField<String>(
+                  value: defaultDesig,
+                  items: ppeDesignations.map((d) => DropdownMenuItem(value: d, child: Text(d, style: const TextStyle(fontSize: 12)))).toList(),
+                  onChanged: (v) => setDState(() => defaultDesig = v!),
+                  decoration: const InputDecoration(labelText: 'Default Designation'),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: bulkCtrl,
+                  maxLines: 7,
+                  decoration: const InputDecoration(
+                    hintText: 'AFROJ AKHTAR - JOB PERFORMER\nPALWINDER SINGH - DRIVER\nABDU SEID MAHMUD',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0B2545), foregroundColor: Colors.white),
+              onPressed: () {
+                final lines = bulkCtrl.text.split('\n').map((l) => l.trim()).where((l) => l.isNotEmpty).toList();
+                if (lines.isEmpty) return;
+                int added = 0;
+                final nowIso = DateTime.now().toIso8601String();
+                setState(() {
+                  for (var line in lines) {
+                    String name = line;
+                    String desig = defaultDesig;
+                    if (line.contains(' - ')) {
+                      final parts = line.split(' - ');
+                      name = parts[0].trim();
+                      final dPart = parts.sublist(1).join(' - ').trim().toUpperCase();
+                      if (dPart.isNotEmpty) {
+                        desig = dPart;
+                        if (!ppeDesignations.contains(desig)) ppeDesignations.add(desig);
+                      }
+                    } else if (line.contains(',')) {
+                      final parts = line.split(',');
+                      name = parts[0].trim();
+                      final dPart = parts.sublist(1).join(',').trim().toUpperCase();
+                      if (dPart.isNotEmpty) {
+                        desig = dPart;
+                        if (!ppeDesignations.contains(desig)) ppeDesignations.add(desig);
+                      }
+                    }
+                    name = name.toUpperCase();
+                    if (name.isNotEmpty && !ppeEmployees.any((e) => e.name.toUpperCase() == name)) {
+                      ppeEmployees.add(PpeEmployee(id: const Uuid().v4(), name: name, designation: desig, updatedAt: nowIso));
+                      added++;
+                    }
+                  }
+                });
+                _saveData();
+                _syncWithCloud(silent: true);
+                Navigator.pop(ctx);
+                ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$added Staff/Workers Added!')));
+              },
+              child: const Text('Add All'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _deletePpeEmployee(PpeEmployee emp) async {
+    if (!await _authenticateStoreKeeper()) return;
+    setState(() {
+      ppeEmployees.removeWhere((e) => e.id == emp.id);
+      if (!deletedPpeEmployeeIds.contains(emp.id)) deletedPpeEmployeeIds.add(emp.id);
+      recycleBin.insert(
+        0,
+        TrashItem(
+          id: emp.id,
+          type: 'PPE_EMP',
+          title: 'Worker: ${emp.name}',
+          subtitle: 'Designation: ${emp.designation}',
+          deletedAt: DateTime.now().toIso8601String(),
+          rawData: emp.toMap(),
+        ),
+      );
+    });
+    _saveData();
+    _syncWithCloud(silent: true);
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Worker moved to Recycle Bin.')));
+  }
+
+  void _deletePpeRequest(PpeRequest req) async {
+    if (!await _authenticateStoreKeeper()) return;
+    setState(() {
+      ppeRequests.removeWhere((r) => r.id == req.id);
+      if (!deletedPpeRequestIds.contains(req.id)) deletedPpeRequestIds.add(req.id);
+      recycleBin.insert(
+        0,
+        TrashItem(
+          id: req.id,
+          type: 'PPE_REQ',
+          title: 'PPE Req: ${req.employeeName} (${req.designation})',
+          subtitle: 'Date: ${req.requestDate} | ${_formatPpeItemsLine(req)}',
+          deletedAt: DateTime.now().toIso8601String(),
+          rawData: req.toMap(),
+        ),
+      );
+    });
+    _saveData();
+    _syncWithCloud(silent: true);
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('PPE Request moved to Recycle Bin.')));
+  }
+
+  void _deleteJpOwnPpeRequest(PpeRequest req) async {
+    if (req.isSentToHabshan) {
+      showDialog(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Request Locked', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.red)),
+          content: const Text('This request has already been sent to Habshan PPE Store and cannot be modified. Please create a new request for this employee.'),
+          actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('OK'))],
+        ),
+      );
+      return;
+    }
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete PPE Request?'),
+        content: Text('Delete PPE request for ${req.employeeName}?'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: Colors.red, foregroundColor: Colors.white), onPressed: () => Navigator.pop(ctx, true), child: const Text('Delete')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    setState(() {
+      ppeRequests.removeWhere((r) => r.id == req.id);
+      if (!deletedPpeRequestIds.contains(req.id)) deletedPpeRequestIds.add(req.id);
+    });
+    _saveData();
+    _syncWithCloud(silent: true);
+  }
+
+  void _updatePpeRequestStatus(PpeRequest req, String newStatus) async {
+    final nowDate = DateFormat('yyyy-MM-dd').format(DateTime.now());
+    final nowIso = DateTime.now().toIso8601String();
+
+    if (newStatus == 'Collected') {
+      String pickedRecDate = req.receivingDate.isNotEmpty ? req.receivingDate : nowDate;
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (context, setDState) => AlertDialog(
+            title: const Text('Mark as Collected', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('${req.employeeName} (${req.designation})', style: const TextStyle(fontWeight: FontWeight.bold)),
+                const SizedBox(height: 8),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text('Receiving Date: ${_fmtPrettyDate(pickedRecDate)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                    TextButton.icon(
+                      icon: const Icon(Icons.calendar_today, size: 15),
+                      label: const Text('Change'),
+                      onPressed: () async {
+                        final d = await showDatePicker(context: ctx, initialDate: DateTime.tryParse(pickedRecDate) ?? DateTime.now(), firstDate: DateTime(2020), lastDate: DateTime(2035));
+                        if (d != null) setDState(() => pickedRecDate = DateFormat('yyyy-MM-dd').format(d));
+                      },
+                    ),
+                  ],
+                ),
+                const Text('Is date se worker ke dinon ki ginti shuru ho jayegi.', style: TextStyle(fontSize: 11, color: Colors.black54)),
+              ],
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(backgroundColor: Colors.green, foregroundColor: Colors.white),
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Confirm Collected'),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (confirmed != true) return;
+      setState(() {
+        req.status = 'Collected';
+        req.receivingDate = pickedRecDate;
+        req.collectedAt = pickedRecDate;
+        req.updatedAt = nowIso;
+      });
+    } else {
+      setState(() {
+        req.status = newStatus;
+        if (newStatus == 'Pending' || newStatus == 'Not Eligible') {
+          req.receivingDate = '';
+          req.collectedAt = '';
+        }
+        req.updatedAt = nowIso;
+      });
+    }
+    _saveData();
+    _syncWithCloud(silent: true);
+  }
+
+  Widget _buildStorePpeScreen() {
+    final filteredReqs = ppeRequests.reversed.where((r) {
+      if (_ppeStatusFilter == 'UNSENT' && r.isSentToHabshan) return false;
+      if (_ppeStatusFilter != 'ALL' && _ppeStatusFilter != 'UNSENT' && r.status != _ppeStatusFilter) return false;
+      if (_ppeReqSearch.trim().isNotEmpty) {
+        final q = _ppeReqSearch.toLowerCase().trim();
+        final hay = '${r.employeeName} ${r.designation} ${r.requestedByJp} ${r.status} ${_formatPpeItemsLine(r)}'.toLowerCase();
+        if (!hay.contains(q)) return false;
+      }
+      return true;
+    }).toList();
+
+    final filteredEmps = ppeEmployees.where((e) {
+      if (_ppeEmpSearch.trim().isEmpty) return true;
+      final q = _ppeEmpSearch.toLowerCase().trim();
+      return e.name.toLowerCase().contains(q) || e.designation.toLowerCase().contains(q);
+    }).toList()
+      ..sort((a, b) => a.name.compareTo(b.name));
+
+    return DefaultTabController(
+      length: 2,
+      child: Column(
+        children: [
+          const Material(
+            color: Colors.white,
+            elevation: 1,
+            child: TabBar(
+              labelColor: Color(0xFF0B2545),
+              indicatorColor: Color(0xFFF25F22),
+              tabs: [
+                Tab(icon: Icon(Icons.list_alt, size: 18), text: 'PPE Requests List'),
+                Tab(icon: Icon(Icons.badge, size: 18), text: 'Staff & Workers'),
+              ],
+            ),
+          ),
+          Expanded(
+            child: TabBarView(
+              children: [
+                Scaffold(
+                  floatingActionButton: FloatingActionButton.extended(
+                    backgroundColor: const Color(0xFFF25F22),
+                    icon: const Icon(Icons.add, color: Colors.white),
+                    label: const Text('New PPE Request', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                    onPressed: () => _openPpeRequestDialog(isStorePortal: true),
+                  ),
+                  body: Column(
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(10, 8, 10, 4),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: TextField(
+                                decoration: const InputDecoration(prefixIcon: Icon(Icons.search, size: 18), hintText: 'Search name, designation, JP...'),
+                                onChanged: (v) => setState(() => _ppeReqSearch = v),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            ElevatedButton.icon(
+                              style: ElevatedButton.styleFrom(backgroundColor: Colors.green.shade800, foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10)),
+                              icon: const Icon(Icons.table_chart, size: 16),
+                              label: const Text('Excel', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                              onPressed: () => _exportPpeExcelSheet(filteredReqs.reversed.toList()),
+                            ),
+                            const SizedBox(width: 6),
+                            ElevatedButton.icon(
+                              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0B2545), foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10)),
+                              icon: const Icon(Icons.lock_clock, size: 16),
+                              label: const Text('Send & Lock', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                              onPressed: () {
+                                final unsent = filteredReqs.where((r) => !r.isSentToHabshan).toList();
+                                if (unsent.isEmpty) {
+                                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Is list mein sab requests pehle hi Send & Lock hain.')));
+                                  return;
+                                }
+                                showDialog(
+                                  context: context,
+                                  builder: (ctx) => AlertDialog(
+                                    title: const Text('Send & Lock Requests for JPs?'),
+                                    content: Text('${unsent.length} request(s) ko "Sent to Habshan" mark kar dein?\n\nIs ke baad JP in mein koi edit/delete nahi kar sakega, lekin aap (Store Keeper) hamesha edit, add aur delete kar sakenge.'),
+                                    actions: [
+                                      TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+                                      ElevatedButton(
+                                        style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0B2545), foregroundColor: Colors.white),
+                                        onPressed: () {
+                                          final nowIso = DateTime.now().toIso8601String();
+                                          setState(() {
+                                            for (var r in unsent) {
+                                              r.isSentToHabshan = true;
+                                              r.sentAt = nowIso;
+                                              r.updatedAt = nowIso;
+                                            }
+                                          });
+                                          _saveData();
+                                          _syncWithCloud(silent: true);
+                                          Navigator.pop(ctx);
+                                          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('${unsent.length} requests locked for JP & marked Sent!')));
+                                        },
+                                        child: const Text('Send & Lock'),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              },
+                            ),
+                          ],
+                        ),
+                      ),
+                      SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        child: Row(
+                          children: [
+                            for (var entry in const [
+                              ['ALL', 'All'],
+                              ['UNSENT', 'New / Unsent'],
+                              ['Pending', 'Pending'],
+                              ['Approved', 'Approved'],
+                              ['Not Eligible', 'Not Eligible'],
+                              ['Collected', 'Collected'],
+                            ])
+                              Padding(
+                                padding: const EdgeInsets.only(right: 6),
+                                child: FilterChip(
+                                  label: Text(entry[1], style: const TextStyle(fontSize: 11)),
+                                  selected: _ppeStatusFilter == entry[0],
+                                  onSelected: (_) => setState(() => _ppeStatusFilter = entry[0]),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      Expanded(
+                        child: filteredReqs.isEmpty
+                            ? const Center(child: Text('No PPE / Coverall requests found.'))
+                            : ListView.builder(
+                                padding: const EdgeInsets.fromLTRB(10, 6, 10, 80),
+                                itemCount: filteredReqs.length,
+                                itemBuilder: (ctx, idx) {
+                                  final r = filteredReqs[idx];
+                                  final stColor = _ppeStatusColor(r.status);
+                                  final prevHist = _getEmployeeLastCollectionHistory(r.employeeId, excludeRequestId: r.id);
+
+                                  return Container(
+                                    margin: const EdgeInsets.only(bottom: 8),
+                                    decoration: _cardTouchStyle(r.id),
+                                    child: InkWell(
+                                      onTap: () => _toggleTouch(r.id),
+                                      child: Padding(
+                                        padding: const EdgeInsets.all(10),
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
+                                            Row(
+                                              children: [
+                                                Expanded(
+                                                  child: Text('${r.employeeName} (${r.designation})', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0B2545))),
+                                                ),
+                                                if (r.isSentToHabshan)
+                                                  Container(
+                                                    margin: const EdgeInsets.only(right: 6),
+                                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                                    decoration: BoxDecoration(color: const Color(0xFF0B2545), borderRadius: BorderRadius.circular(4)),
+                                                    child: const Text('SENT', style: TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold)),
+                                                  ),
+                                                Container(
+                                                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                                  decoration: BoxDecoration(color: stColor.withOpacity(0.14), borderRadius: BorderRadius.circular(4), border: Border.all(color: stColor)),
+                                                  child: Text(r.status.toUpperCase(), style: TextStyle(color: stColor, fontSize: 10, fontWeight: FontWeight.bold)),
+                                                ),
+                                              ],
+                                            ),
+                                            const SizedBox(height: 3),
+                                            Text(
+                                              'Req Date: ${_fmtPrettyDate(r.requestDate)}  |  By: ${r.requestedByRole == 'JP' ? r.requestedByJp : 'Store Admin'}${r.receivingDate.isNotEmpty ? '  |  Rec Date: ${_fmtPrettyDate(r.receivingDate)}' : ''}',
+                                              style: const TextStyle(fontSize: 11, color: Colors.black54),
+                                            ),
+                                            const SizedBox(height: 4),
+                                            Text(_formatPpeItemsLine(r), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.black87)),
+                                            if (r.remarks.isNotEmpty)
+                                              Padding(
+                                                padding: const EdgeInsets.only(top: 3),
+                                                child: Text('Remarks: ${r.remarks}', style: const TextStyle(fontSize: 11, color: Colors.blueGrey)),
+                                              ),
+                                            if (prevHist.isNotEmpty)
+                                              Container(
+                                                width: double.infinity,
+                                                margin: const EdgeInsets.only(top: 6),
+                                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                                                decoration: BoxDecoration(color: Colors.amber.shade50, borderRadius: BorderRadius.circular(6), border: Border.all(color: Colors.amber.shade300)),
+                                                child: Text(
+                                                  'Previous Collected (App Only): ${prevHist.join("  |  ")}',
+                                                  style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: Color(0xFFB45309)),
+                                                ),
+                                              ),
+                                            const Divider(height: 12),
+                                            Row(
+                                              children: [
+                                                Expanded(
+                                                  child: Wrap(
+                                                    spacing: 4,
+                                                    runSpacing: 4,
+                                                    children: ['Pending', 'Approved', 'Not Eligible', 'Collected'].map((st) {
+                                                      final active = (r.status == st);
+                                                      final c = _ppeStatusColor(st);
+                                                      return ChoiceChip(
+                                                        visualDensity: VisualDensity.compact,
+                                                        label: Text(st, style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: active ? Colors.white : c)),
+                                                        selected: active,
+                                                        selectedColor: c,
+                                                        backgroundColor: c.withOpacity(0.08),
+                                                        onSelected: (_) => _updatePpeRequestStatus(r, st),
+                                                      );
+                                                    }).toList(),
+                                                  ),
+                                                ),
+                                                IconButton(
+                                                  icon: const Icon(Icons.edit, size: 18, color: Colors.blue),
+                                                  tooltip: 'Edit Request',
+                                                  onPressed: () => _openPpeRequestDialog(isStorePortal: true, existingReq: r),
+                                                ),
+                                                IconButton(
+                                                  icon: const Icon(Icons.delete, size: 18, color: Colors.red),
+                                                  tooltip: 'Delete Request',
+                                                  onPressed: () => _deletePpeRequest(r),
+                                                ),
+                                              ],
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
+                      ),
+                    ],
+                  ),
+                ),
+                Scaffold(
+                  floatingActionButton: FloatingActionButton.extended(
+                    backgroundColor: const Color(0xFF0B2545),
+                    icon: const Icon(Icons.person_add, color: Colors.white),
+                    label: const Text('Add Worker', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                    onPressed: () => _openAddEditPpeEmployeeDialog(),
+                  ),
+                  body: Column(
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(10, 8, 10, 4),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: TextField(
+                                decoration: const InputDecoration(prefixIcon: Icon(Icons.search, size: 18), hintText: 'Search staff / worker...'),
+                                onChanged: (v) => setState(() => _ppeEmpSearch = v),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            OutlinedButton.icon(
+                              icon: const Icon(Icons.playlist_add, size: 16),
+                              label: const Text('Bulk Add', style: TextStyle(fontSize: 11)),
+                              onPressed: _openBulkAddPpeEmployeesDialog,
+                            ),
+                            const SizedBox(width: 4),
+                            OutlinedButton.icon(
+                              icon: const Icon(Icons.work_outline, size: 16),
+                              label: const Text('Designations', style: TextStyle(fontSize: 11)),
+                              onPressed: _openManageDesignationsDialog,
+                            ),
+                          ],
+                        ),
+                      ),
+                      Expanded(
+                        child: filteredEmps.isEmpty
+                            ? const Center(child: Text('No Staff/Workers added yet. Tap "Add Worker" or "Bulk Add".'))
+                            : ListView.builder(
+                                padding: const EdgeInsets.fromLTRB(10, 4, 10, 80),
+                                itemCount: filteredEmps.length,
+                                itemBuilder: (ctx, idx) {
+                                  final emp = filteredEmps[idx];
+                                  final hist = _getEmployeeLastCollectionHistory(emp.id);
+                                  return Container(
+                                    margin: const EdgeInsets.only(bottom: 6),
+                                    decoration: _cardTouchStyle(emp.id),
+                                    child: ListTile(
+                                      onTap: () => _toggleTouch(emp.id),
+                                      leading: CircleAvatar(
+                                        backgroundColor: _isLabourDesignation(emp.designation) ? Colors.orange.shade800 : const Color(0xFF0B2545),
+                                        child: const Icon(Icons.person, color: Colors.white, size: 18),
+                                      ),
+                                      title: Text(emp.name, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                                      subtitle: Text(
+                                        'Designation: ${emp.designation}${hist.isNotEmpty ? "\nLast Collected: ${hist.join(" | ")}" : ""}',
+                                        style: const TextStyle(fontSize: 11),
+                                      ),
+                                      trailing: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          IconButton(icon: const Icon(Icons.edit, size: 18, color: Colors.blue), onPressed: () => _openAddEditPpeEmployeeDialog(existingEmp: emp)),
+                                          IconButton(icon: const Icon(Icons.delete, size: 18, color: Colors.red), onPressed: () => _deletePpeEmployee(emp)),
+                                        ],
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildJpPpeTab() {
+    final myPpeReqs = ppeRequests.reversed.where((r) {
+      if (r.requestedByRole != 'JP' || r.requestedByJp != _loggedJpName) return false;
+      if (_jpPpeSearch.trim().isNotEmpty) {
+        final q = _jpPpeSearch.toLowerCase().trim();
+        return '${r.employeeName} ${r.designation} ${r.status}'.toLowerCase().contains(q);
+      }
+      return true;
+    }).toList();
+
+    return Scaffold(
+      floatingActionButton: FloatingActionButton.extended(
+        backgroundColor: const Color(0xFFF25F22),
+        icon: const Icon(Icons.checkroom, color: Colors.white),
+        label: const Text('Request PPE / Coverall', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+        onPressed: () => _openPpeRequestDialog(isStorePortal: false),
+      ),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(10, 8, 10, 4),
+            child: TextField(
+              decoration: const InputDecoration(prefixIcon: Icon(Icons.search, size: 18), hintText: 'Search my PPE requests by name or status...'),
+              onChanged: (v) => setState(() => _jpPpeSearch = v),
+            ),
+          ),
+          Expanded(
+            child: myPpeReqs.isEmpty
+                ? Center(child: Text('No PPE / Coverall requests created yet for $_loggedJpName.'))
+                : ListView.builder(
+                    padding: const EdgeInsets.fromLTRB(10, 4, 10, 80),
+                    itemCount: myPpeReqs.length,
+                    itemBuilder: (ctx, idx) {
+                      final r = myPpeReqs[idx];
+                      final stColor = _ppeStatusColor(r.status);
+                      final prevHist = _getEmployeeLastCollectionHistory(r.employeeId, excludeRequestId: r.id);
+
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 8),
+                        decoration: _cardTouchStyle(r.id),
+                        child: Padding(
+                          padding: const EdgeInsets.all(10),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Expanded(child: Text('${r.employeeName} (${r.designation})', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13))),
+                                  if (r.isSentToHabshan)
+                                    Container(
+                                      margin: const EdgeInsets.only(right: 6),
+                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                      decoration: BoxDecoration(color: Colors.black87, borderRadius: BorderRadius.circular(4)),
+                                      child: const Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(Icons.lock, size: 10, color: Colors.white),
+                                          SizedBox(width: 3),
+                                          Text('SENT', style: TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold)),
+                                        ],
+                                      ),
+                                    ),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                    decoration: BoxDecoration(color: stColor.withOpacity(0.14), borderRadius: BorderRadius.circular(4), border: Border.all(color: stColor)),
+                                    child: Text(r.status.toUpperCase(), style: TextStyle(color: stColor, fontSize: 10, fontWeight: FontWeight.bold)),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 3),
+                              Text('Date: ${_fmtPrettyDate(r.requestDate)}${r.receivingDate.isNotEmpty ? "  |  Receiving Date: ${_fmtPrettyDate(r.receivingDate)}" : ""}', style: const TextStyle(fontSize: 11, color: Colors.black54)),
+                              const SizedBox(height: 4),
+                              Text(_formatPpeItemsLine(r), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                              if (r.remarks.isNotEmpty) Text('Remarks: ${r.remarks}', style: const TextStyle(fontSize: 11, color: Colors.blueGrey)),
+                              if (prevHist.isNotEmpty)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 4),
+                                  child: Text('Last Collected: ${prevHist.join(" | ")}', style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: Color(0xFFB45309))),
+                                ),
+                              const SizedBox(height: 6),
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.end,
+                                children: [
+                                  OutlinedButton.icon(
+                                    icon: Icon(r.isSentToHabshan ? Icons.lock : Icons.edit, size: 14),
+                                    label: Text(r.isSentToHabshan ? 'Locked (Sent)' : 'Edit / Add Item', style: const TextStyle(fontSize: 11)),
+                                    onPressed: () => _openPpeRequestDialog(isStorePortal: false, existingReq: r),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  if (!r.isSentToHabshan)
+                                    OutlinedButton.icon(
+                                      style: OutlinedButton.styleFrom(foregroundColor: Colors.red),
+                                      icon: const Icon(Icons.delete, size: 14),
+                                      label: const Text('Delete', style: TextStyle(fontSize: 11)),
+                                      onPressed: () => _deleteJpOwnPpeRequest(r),
+                                    ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+
+// =====================================================================
+// CENTRAL STORE REQUISITIONS, CATALOG, STOCK & JP LEDGERS
 // =====================================================================
 
   Map<String, Map<String, dynamic>> _getPreviousPendingCentralItems() {
@@ -2862,10 +4689,6 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
     }
   }
 
-// =====================================================================
-// JP REQUEST APPROVAL, DIRECT ISSUE & LEDGER
-// =====================================================================
-
   Widget _buildJpRequisitionsApprovalScreen() {
     return Scaffold(
       floatingActionButton: FloatingActionButton.extended(backgroundColor: const Color(0xFF0B2545), icon: const Icon(Icons.send_to_mobile, color: Colors.white), label: const Text('Direct Issue to JP (No Request)', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)), onPressed: _openDirectIssueDialog),
@@ -3451,6 +5274,12 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                     q.updatedAt = DateTime.now().toIso8601String();
                   }
                 }
+                for (var pr in ppeRequests) {
+                  if (pr.requestedByJp == old) {
+                    pr.requestedByJp = n;
+                    pr.updatedAt = DateTime.now().toIso8601String();
+                  }
+                }
               } else {
                 jpList.add(JpProfile(id: const Uuid().v4(), name: n, location: locCtrl.text.trim(), username: u, password: p, updatedAt: DateTime.now().toIso8601String()));
               }
@@ -3927,7 +5756,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
   }
 
 // =====================================================================
-// JP PORTAL, MANAGEMENT & SETTINGS
+// JP PORTAL, MANAGEMENT, RECYCLE BIN, DASHBOARD & SETTINGS
 // =====================================================================
 
   Widget _buildJpPortalScreen() {
@@ -3935,20 +5764,34 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
     final myTx = transactions.where((t) => t.jpName == _loggedJpName).toList();
 
     return DefaultTabController(
-      length: 2,
-      child: Scaffold(
-        floatingActionButton: FloatingActionButton.extended(backgroundColor: const Color(0xFFF25F22), icon: const Icon(Icons.add, color: Colors.white), label: const Text('Create Material Request', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)), onPressed: () => _openJpCreateOrEditRequestDialog()),
-        body: Column(
-          children: [
-            const Material(
-              color: Colors.white,
-              elevation: 1,
-              child: TabBar(labelColor: Color(0xFF0B2545), indicatorColor: Color(0xFFF25F22), tabs: [Tab(icon: Icon(Icons.assignment, size: 18), text: 'My Material Requests'), Tab(icon: Icon(Icons.inventory, size: 18), text: 'Issued Material Ledger')]),
+      length: 3,
+      child: Column(
+        children: [
+          const Material(
+            color: Colors.white,
+            elevation: 1,
+            child: TabBar(
+              labelColor: Color(0xFF0B2545),
+              indicatorColor: Color(0xFFF25F22),
+              labelStyle: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold),
+              tabs: [
+                Tab(icon: Icon(Icons.assignment, size: 18), text: 'Material Req'),
+                Tab(icon: Icon(Icons.inventory, size: 18), text: 'Issued Ledger'),
+                Tab(icon: Icon(Icons.checkroom, size: 18), text: 'PPE / Coverall'),
+              ],
             ),
-            Expanded(
-              child: TabBarView(
-                children: [
-                  myReqs.isEmpty
+          ),
+          Expanded(
+            child: TabBarView(
+              children: [
+                Scaffold(
+                  floatingActionButton: FloatingActionButton.extended(
+                    backgroundColor: const Color(0xFFF25F22),
+                    icon: const Icon(Icons.add, color: Colors.white),
+                    label: const Text('Create Material Request', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                    onPressed: () => _openJpCreateOrEditRequestDialog(),
+                  ),
+                  body: myReqs.isEmpty
                       ? Center(child: Text('No Requisitions created yet for $_loggedJpName.'))
                       : ListView.builder(
                           padding: const EdgeInsets.fromLTRB(10, 10, 10, 80),
@@ -4000,26 +5843,27 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                             );
                           },
                         ),
-                  myTx.isEmpty
-                      ? Center(child: Text('No material issued yet to $_loggedJpName.'))
-                      : ListView.builder(
-                          padding: const EdgeInsets.fromLTRB(10, 10, 10, 80),
-                          itemCount: myTx.length,
-                          itemBuilder: (ctx, idx) {
-                            final t = myTx[myTx.length - 1 - idx];
-                            return Card(
-                              child: ListTile(
-                                title: Text('${t.itemName} - ${_fmtQty(t.qty)} ${t.uom}${t.serialNo.isNotEmpty ? " (Sr: ${t.serialNo})" : ""}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                                subtitle: Text('Date: ${_fmtPrettyDate(t.date)} | Type: ${t.type}${t.isReturnable ? (t.isReturned ? " | Returned" : " | Return Due: ${_fmtPrettyDate(t.returnDueDate)}") : ""}${t.remarks.isNotEmpty ? "\nNote: ${t.remarks}" : ""}'),
-                              ),
-                            );
-                          },
-                        ),
-                ],
-              ),
+                ),
+                myTx.isEmpty
+                    ? Center(child: Text('No material issued yet to $_loggedJpName.'))
+                    : ListView.builder(
+                        padding: const EdgeInsets.fromLTRB(10, 10, 10, 80),
+                        itemCount: myTx.length,
+                        itemBuilder: (ctx, idx) {
+                          final t = myTx[myTx.length - 1 - idx];
+                          return Card(
+                            child: ListTile(
+                              title: Text('${t.itemName} - ${_fmtQty(t.qty)} ${t.uom}${t.serialNo.isNotEmpty ? " (Sr: ${t.serialNo})" : ""}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                              subtitle: Text('Date: ${_fmtPrettyDate(t.date)} | Type: ${t.type}${t.isReturnable ? (t.isReturned ? " | Returned" : " | Return Due: ${_fmtPrettyDate(t.returnDueDate)}") : ""}${t.remarks.isNotEmpty ? "\nNote: ${t.remarks}" : ""}'),
+                            ),
+                          );
+                        },
+                      ),
+                _buildJpPpeTab(),
+              ],
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -4367,6 +6211,14 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                                       deletedJpReqIds.remove(item.id);
                                       jpRequisitions.add(JpRequisition.fromMap(item.rawData)..updatedAt = DateTime.now().toIso8601String());
                                     }
+                                    if (item.type == 'PPE_EMP') {
+                                      deletedPpeEmployeeIds.remove(item.id);
+                                      ppeEmployees.add(PpeEmployee.fromMap(item.rawData)..updatedAt = DateTime.now().toIso8601String());
+                                    }
+                                    if (item.type == 'PPE_REQ') {
+                                      deletedPpeRequestIds.remove(item.id);
+                                      ppeRequests.add(PpeRequest.fromMap(item.rawData)..updatedAt = DateTime.now().toIso8601String());
+                                    }
                                   });
                                   _saveData();
                                   _syncWithCloud(silent: true);
@@ -4375,7 +6227,16 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                                 },
                                 child: const Text('Restore', style: TextStyle(color: Colors.white, fontSize: 11)),
                               ),
-                              IconButton(icon: const Icon(Icons.delete_forever, color: Colors.red), tooltip: 'Delete Permanently', onPressed: () { setState(() => recycleBin.removeWhere((t) => t.id == item.id)); _saveData(); setTrashState(() {}); onChanged?.call(); }),
+                              IconButton(
+                                icon: const Icon(Icons.delete_forever, color: Colors.red),
+                                tooltip: 'Delete Permanently',
+                                onPressed: () {
+                                  setState(() => recycleBin.removeWhere((t) => t.id == item.id));
+                                  _saveData();
+                                  setTrashState(() {});
+                                  onChanged?.call();
+                                },
+                              ),
                             ],
                           ),
                         ),
@@ -4422,7 +6283,12 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
     if (_activeRole == 'MANAGEMENT') {
       return Scaffold(
         body: _buildManagementPortalScreen(),
-        floatingActionButton: FloatingActionButton.extended(backgroundColor: const Color(0xFF0B2545), icon: const Icon(Icons.logout, color: Colors.white), label: const Text('Exit / Logout', style: TextStyle(color: Colors.white)), onPressed: () => setState(() => _activeRole = 'NONE')),
+        floatingActionButton: FloatingActionButton.extended(
+          backgroundColor: const Color(0xFF0B2545),
+          icon: const Icon(Icons.logout, color: Colors.white),
+          label: const Text('Exit / Logout', style: TextStyle(color: Colors.white)),
+          onPressed: () => setState(() => _activeRole = 'NONE'),
+        ),
       );
     }
 
@@ -4439,23 +6305,29 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
         ],
       ),
       body: _buildCurrentStoreScreen(),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _navIndex,
-        onDestinationSelected: (i) async {
-          if (i == 6 && _navIndex != 6) {
-            if (!await _authenticateStoreKeeper()) return;
-          }
-          if (mounted) setState(() => _navIndex = i);
-        },
-        destinations: const [
-          NavigationDestination(icon: Icon(Icons.dashboard), label: 'Dashboard'),
-          NavigationDestination(icon: Icon(Icons.notification_important), label: 'JP Requests'),
-          NavigationDestination(icon: Icon(Icons.post_add), label: 'Central Req'),
-          NavigationDestination(icon: Icon(Icons.groups), label: 'JPs'),
-          NavigationDestination(icon: Icon(Icons.assignment_return), label: 'Returns'),
-          NavigationDestination(icon: Icon(Icons.inventory_2), label: 'Store Items'),
-          NavigationDestination(icon: Icon(Icons.settings), label: 'Settings'),
-        ],
+      bottomNavigationBar: NavigationBarTheme(
+        data: NavigationBarThemeData(
+          labelTextStyle: WidgetStateProperty.all(const TextStyle(fontSize: 10, fontWeight: FontWeight.w600)),
+        ),
+        child: NavigationBar(
+          selectedIndex: _navIndex.clamp(0, 7),
+          onDestinationSelected: (i) async {
+            if (i == 7 && _navIndex != 7) {
+              if (!await _authenticateStoreKeeper()) return;
+            }
+            if (mounted) setState(() => _navIndex = i);
+          },
+          destinations: const [
+            NavigationDestination(icon: Icon(Icons.dashboard), label: 'Home'),
+            NavigationDestination(icon: Icon(Icons.notification_important), label: 'JP Req'),
+            NavigationDestination(icon: Icon(Icons.post_add), label: 'Central'),
+            NavigationDestination(icon: Icon(Icons.groups), label: 'JPs'),
+            NavigationDestination(icon: Icon(Icons.assignment_return), label: 'Returns'),
+            NavigationDestination(icon: Icon(Icons.inventory_2), label: 'Items'),
+            NavigationDestination(icon: Icon(Icons.checkroom), label: 'PPE'),
+            NavigationDestination(icon: Icon(Icons.settings), label: 'Settings'),
+          ],
+        ),
       ),
     );
   }
@@ -4472,6 +6344,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
         child: Scaffold(appBar: const TabBar(labelColor: Color(0xFF0B2545), tabs: [Tab(text: 'Catalog'), Tab(text: 'Stock Balance')]), body: TabBarView(children: [_buildCatalogScreen(), _buildStockBalanceScreen()])),
       );
     }
+    if (_navIndex == 6) return _buildStorePpeScreen();
     return _buildSettingsScreen();
   }
 
@@ -4480,6 +6353,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
     final overdue = transactions.where((t) => t.isReturnable && !t.isReturned && t.type == 'ISSUE' && (DateTime.tryParse(t.returnDueDate)?.isBefore(now) ?? false)).toList();
     final pendingJpCount = jpRequisitions.where((q) => q.status == 'Pending').length;
     final pendingOutCount = _getPendingSentOutItems().length;
+    final pendingPpeCount = ppeRequests.where((p) => p.status == 'Pending').length;
 
     return ListView(
       padding: const EdgeInsets.all(12),
@@ -4491,13 +6365,15 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
               leading: const Icon(Icons.security, color: Colors.red),
               title: const Text('Default Password (1234) Active!', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Colors.red)),
               subtitle: const Text('Tap here -> Settings mein ja kar apna password save karein taa ke naye devices par 1234 band ho jaye.'),
-              onTap: () => setState(() => _navIndex = 6),
+              onTap: () => setState(() => _navIndex = 7),
             ),
           ),
         if (pendingJpCount > 0)
-          Card(color: Colors.orange.shade100, child: ListTile(leading: const Icon(Icons.notifications_active, color: Colors.deepOrange), title: Text('$pendingJpCount New Site Requisition(s) Pending Review!', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)), subtitle: const Text('Tap "JP Requests" tab to review and issue material.'), onTap: () => setState(() => _navIndex = 1))),
+          Card(color: Colors.orange.shade100, child: ListTile(leading: const Icon(Icons.notifications_active, color: Colors.deepOrange), title: Text('$pendingJpCount New Site Requisition(s) Pending Review!', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)), subtitle: const Text('Tap "JP Req" tab to review and issue material.'), onTap: () => setState(() => _navIndex = 1))),
+        if (pendingPpeCount > 0)
+          Card(color: Colors.blue.shade50, child: ListTile(leading: const Icon(Icons.checkroom, color: Color(0xFF0B2545)), title: Text('$pendingPpeCount PPE / Coverall Request(s) Pending!', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0B2545))), subtitle: const Text('Tap "PPE" tab to export Excel or update status.'), onTap: () => setState(() => _navIndex = 6))),
         if (pendingOutCount > 0)
-          Card(color: Colors.teal.shade50, child: ListTile(leading: const Icon(Icons.build_circle, color: Colors.teal), title: Text('$pendingOutCount Machine/Tool(s) Sent Out - Pending Return', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)), subtitle: const Text('Tap "Central Req" tab to track or request their return.'), onTap: () => setState(() => _navIndex = 2))),
+          Card(color: Colors.teal.shade50, child: ListTile(leading: const Icon(Icons.build_circle, color: Colors.teal), title: Text('$pendingOutCount Machine/Tool(s) Sent Out - Pending Return', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)), subtitle: const Text('Tap "Central" tab to track or request their return.'), onTap: () => setState(() => _navIndex = 2))),
         if (overdue.isNotEmpty)
           Card(
             color: Colors.red.shade50,
@@ -4509,7 +6385,16 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
               ]),
             ),
           ),
-        Card(color: const Color(0xFF0B2545), child: Padding(padding: const EdgeInsets.all(14), child: Text('Total Catalog Items: ${catalog.length}\nTotal JPs Active: ${jpList.length}\nCloud Status: $_lastSyncStatus', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)))),
+        Card(
+          color: const Color(0xFF0B2545),
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Text(
+              'Total Catalog Items: ${catalog.length}\nTotal JPs Active: ${jpList.length}\nPPE Staff/Workers: ${ppeEmployees.length} (Requests: ${ppeRequests.length})\nCloud Status: $_lastSyncStatus',
+              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+            ),
+          ),
+        ),
       ],
     );
   }
