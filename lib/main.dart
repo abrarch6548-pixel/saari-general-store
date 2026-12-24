@@ -79,7 +79,7 @@ class CatalogItem {
 }
 
 class RequisitionLine {
-  String itemId, itemName, uom;
+  String itemId, itemName, uom, itemRemarks;
   double prevStock, reqQty, receivedQty;
   RequisitionLine({
     required this.itemId,
@@ -88,6 +88,7 @@ class RequisitionLine {
     required this.prevStock,
     required this.reqQty,
     this.receivedQty = 0.0,
+    this.itemRemarks = '',
   });
   Map<String, dynamic> toMap() => {
         'itemId': itemId,
@@ -96,6 +97,7 @@ class RequisitionLine {
         'prevStock': prevStock,
         'reqQty': reqQty,
         'receivedQty': receivedQty,
+        'itemRemarks': itemRemarks,
       };
   factory RequisitionLine.fromMap(Map<String, dynamic> m) => RequisitionLine(
         itemId: m['itemId'] ?? '',
@@ -104,6 +106,7 @@ class RequisitionLine {
         prevStock: (m['prevStock'] as num?)?.toDouble() ?? 0.0,
         reqQty: (m['reqQty'] as num?)?.toDouble() ?? 0.0,
         receivedQty: (m['receivedQty'] as num?)?.toDouble() ?? 0.0,
+        itemRemarks: m['itemRemarks'] ?? '',
       );
 }
 
@@ -437,6 +440,9 @@ class PpeRequest {
   double helmetQty, coverallQty, shoesQty, gogglesQty, eebaQty, monitorQty;
   String coverallSize, shoesSize, remarks, status, sentAt, receivingDate, collectedAt, createdAt, updatedAt;
   bool isLongShoes, isSentToHabshan;
+  Map<String, String> itemStatuses;
+  Map<String, String> itemApprovedDates;
+  Map<String, String> itemCollectedDates;
 
   PpeRequest({
     required this.id,
@@ -461,9 +467,46 @@ class PpeRequest {
     this.sentAt = '',
     this.receivingDate = '',
     this.collectedAt = '',
+    Map<String, String>? itemStatuses,
+    Map<String, String>? itemApprovedDates,
+    Map<String, String>? itemCollectedDates,
     required this.createdAt,
     required this.updatedAt,
-  });
+  })  : itemStatuses = itemStatuses ?? {},
+        itemApprovedDates = itemApprovedDates ?? {},
+        itemCollectedDates = itemCollectedDates ?? {};
+
+  List<String> requestedItemKeys() {
+    final List<String> keys = [];
+    if (coverallQty > 0) keys.add('coverall');
+    if (shoesQty > 0) keys.add('shoes');
+    if (helmetQty > 0) keys.add('helmet');
+    if (gogglesQty > 0) keys.add('goggles');
+    if (monitorQty > 0) keys.add('monitor');
+    if (eebaQty > 0) keys.add('eeba');
+    return keys;
+  }
+
+  String itemDisplayLabel(String key) {
+    switch (key) {
+      case 'coverall':
+        return 'Coverall (${coverallQty.toStringAsFixed(coverallQty % 1 == 0 ? 0 : 1)} - $coverallSize)';
+      case 'shoes':
+        return 'Safety Shoes (${shoesQty.toStringAsFixed(shoesQty % 1 == 0 ? 0 : 1)} - $shoesSize${isLongShoes ? " LONG SHOES" : ""})';
+      case 'helmet':
+        return 'Safety Helmet (${helmetQty.toStringAsFixed(helmetQty % 1 == 0 ? 0 : 1)})';
+      case 'goggles':
+        return 'Safety Goggles (${gogglesQty.toStringAsFixed(gogglesQty % 1 == 0 ? 0 : 1)})';
+      case 'monitor':
+        return 'H2S Monitor (${monitorQty.toStringAsFixed(monitorQty % 1 == 0 ? 0 : 1)})';
+      case 'eeba':
+        return 'EEBA (${eebaQty.toStringAsFixed(eebaQty % 1 == 0 ? 0 : 1)})';
+      default:
+        return key;
+    }
+  }
+
+  String statusForKey(String key) => itemStatuses[key] ?? status;
 
   Map<String, dynamic> toMap() => {
         'id': id,
@@ -488,36 +531,55 @@ class PpeRequest {
         'sentAt': sentAt,
         'receivingDate': receivingDate,
         'collectedAt': collectedAt,
+        'itemStatuses': itemStatuses,
+        'itemApprovedDates': itemApprovedDates,
+        'itemCollectedDates': itemCollectedDates,
         'createdAt': createdAt,
         'updatedAt': updatedAt,
       };
 
-  factory PpeRequest.fromMap(Map<String, dynamic> m) => PpeRequest(
-        id: m['id'] ?? '',
-        requestDate: m['requestDate'] ?? '',
-        employeeId: m['employeeId'] ?? '',
-        employeeName: m['employeeName'] ?? '',
-        designation: m['designation'] ?? '',
-        requestedByRole: m['requestedByRole'] ?? 'STORE',
-        requestedByJp: m['requestedByJp'] ?? '',
-        helmetQty: (m['helmetQty'] as num?)?.toDouble() ?? 0.0,
-        coverallQty: (m['coverallQty'] as num?)?.toDouble() ?? 0.0,
-        coverallSize: m['coverallSize'] ?? 'L',
-        shoesQty: (m['shoesQty'] as num?)?.toDouble() ?? 0.0,
-        shoesSize: m['shoesSize'] ?? '42',
-        isLongShoes: m['isLongShoes'] ?? false,
-        gogglesQty: (m['gogglesQty'] as num?)?.toDouble() ?? 0.0,
-        eebaQty: (m['eebaQty'] as num?)?.toDouble() ?? 0.0,
-        monitorQty: (m['monitorQty'] as num?)?.toDouble() ?? 0.0,
-        remarks: m['remarks'] ?? '',
-        status: m['status'] ?? 'Pending',
-        isSentToHabshan: m['isSentToHabshan'] ?? false,
-        sentAt: m['sentAt'] ?? '',
-        receivingDate: m['receivingDate'] ?? '',
-        collectedAt: m['collectedAt'] ?? '',
-        createdAt: m['createdAt'] ?? m['updatedAt'] ?? '',
-        updatedAt: m['updatedAt'] ?? '',
-      );
+  factory PpeRequest.fromMap(Map<String, dynamic> m) {
+    final req = PpeRequest(
+      id: m['id'] ?? '',
+      requestDate: m['requestDate'] ?? '',
+      employeeId: m['employeeId'] ?? '',
+      employeeName: m['employeeName'] ?? '',
+      designation: m['designation'] ?? '',
+      requestedByRole: m['requestedByRole'] ?? 'STORE',
+      requestedByJp: m['requestedByJp'] ?? '',
+      helmetQty: (m['helmetQty'] as num?)?.toDouble() ?? 0.0,
+      coverallQty: (m['coverallQty'] as num?)?.toDouble() ?? 0.0,
+      coverallSize: m['coverallSize'] ?? 'L',
+      shoesQty: (m['shoesQty'] as num?)?.toDouble() ?? 0.0,
+      shoesSize: m['shoesSize'] ?? '42',
+      isLongShoes: m['isLongShoes'] ?? false,
+      gogglesQty: (m['gogglesQty'] as num?)?.toDouble() ?? 0.0,
+      eebaQty: (m['eebaQty'] as num?)?.toDouble() ?? 0.0,
+      monitorQty: (m['monitorQty'] as num?)?.toDouble() ?? 0.0,
+      remarks: m['remarks'] ?? '',
+      status: m['status'] ?? 'Pending',
+      isSentToHabshan: m['isSentToHabshan'] ?? false,
+      sentAt: m['sentAt'] ?? '',
+      receivingDate: m['receivingDate'] ?? '',
+      collectedAt: m['collectedAt'] ?? '',
+      itemStatuses: (m['itemStatuses'] is Map) ? Map<String, String>.from((m['itemStatuses'] as Map).map((k, v) => MapEntry(k.toString(), v.toString()))) : {},
+      itemApprovedDates: (m['itemApprovedDates'] is Map) ? Map<String, String>.from((m['itemApprovedDates'] as Map).map((k, v) => MapEntry(k.toString(), v.toString()))) : {},
+      itemCollectedDates: (m['itemCollectedDates'] is Map) ? Map<String, String>.from((m['itemCollectedDates'] as Map).map((k, v) => MapEntry(k.toString(), v.toString()))) : {},
+      createdAt: m['createdAt'] ?? m['updatedAt'] ?? '',
+      updatedAt: m['updatedAt'] ?? '',
+    );
+
+    // Backward compatibility for legacy records without itemStatuses
+    final keys = req.requestedItemKeys();
+    for (var k in keys) {
+      req.itemStatuses.putIfAbsent(k, () => req.status);
+      if (req.itemStatuses[k] == 'Collected' && (req.itemCollectedDates[k] ?? '').isEmpty) {
+        final d = req.collectedAt.isNotEmpty ? req.collectedAt : req.receivingDate;
+        if (d.isNotEmpty) req.itemCollectedDates[k] = d;
+      }
+    }
+    return req;
+  }
 }
 
 class TrashItem {
@@ -636,7 +698,6 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
   String _managementPin = '5555';
   String _recoveryKey = 'SAARI-9999';
   String _securityUpdatedAt = '';
-  bool _hasSyncedOnce = false;
   String _firebaseUrl = _defaultFirebaseUrl;
   String _cloudStoreId = _defaultCloudStoreId;
 
@@ -815,7 +876,6 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
             _recoveryKey = data['recoveryKey'].toString();
           }
           _securityUpdatedAt = data['securityUpdatedAt']?.toString() ?? '';
-          _hasSyncedOnce = data['hasSyncedOnce'] == true;
           if (_securityUpdatedAt.isEmpty && (_storePassword != '1234' || _managementPin != '5555' || _recoveryKey != 'SAARI-9999')) {
             _securityUpdatedAt = DateTime.now().toIso8601String();
           }
@@ -894,7 +954,6 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
         'managementPin': _managementPin,
         'recoveryKey': _recoveryKey,
         'securityUpdatedAt': _securityUpdatedAt,
-        'hasSyncedOnce': _hasSyncedOnce,
         'firebaseUrl': _firebaseUrl,
         'cloudStoreId': _cloudStoreId,
         'rememberedJpName': _rememberedJpName,
@@ -1314,6 +1373,54 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
     return null;
   }
 
+  // Ultra-fast lightweight security check ONLY at Login (max 2.5s timeout, never blocks offline)
+  Future<void> _quickSyncSecurityOnLogin() async {
+    if (_firebaseUrl.trim().isEmpty) return;
+    try {
+      String baseUrl = _firebaseUrl.trim();
+      if (!baseUrl.startsWith('http')) baseUrl = 'https://$baseUrl';
+      while (baseUrl.endsWith('/')) {
+        baseUrl = baseUrl.substring(0, baseUrl.length - 1);
+      }
+      final branch = _cloudStoreId.trim().isEmpty ? _defaultCloudStoreId : _cloudStoreId.trim();
+
+      final tsRes = await http
+          .get(Uri.parse('$baseUrl/$branch/securityUpdatedAt.json'))
+          .timeout(const Duration(milliseconds: 2200));
+
+      if (tsRes.statusCode == 200 && tsRes.body != 'null' && tsRes.body.isNotEmpty) {
+        final remoteSecTime = jsonDecode(tsRes.body)?.toString() ?? '';
+        if (remoteSecTime.isNotEmpty && _isRemoteNewer(remoteSecTime, _securityUpdatedAt)) {
+          final results = await Future.wait([
+            http.get(Uri.parse('$baseUrl/$branch/storePassword.json')).timeout(const Duration(milliseconds: 2200)),
+            http.get(Uri.parse('$baseUrl/$branch/managementPin.json')).timeout(const Duration(milliseconds: 2200)),
+            http.get(Uri.parse('$baseUrl/$branch/recoveryKey.json')).timeout(const Duration(milliseconds: 2200)),
+          ]);
+          if (mounted) {
+            setState(() {
+              if (results[0].statusCode == 200 && results[0].body != 'null') {
+                final v = jsonDecode(results[0].body)?.toString().trim() ?? '';
+                if (v.isNotEmpty) _storePassword = v;
+              }
+              if (results[1].statusCode == 200 && results[1].body != 'null') {
+                final v = jsonDecode(results[1].body)?.toString().trim() ?? '';
+                if (v.isNotEmpty) _managementPin = v;
+              }
+              if (results[2].statusCode == 200 && results[2].body != 'null') {
+                final v = jsonDecode(results[2].body)?.toString().trim() ?? '';
+                if (v.isNotEmpty) _recoveryKey = v;
+              }
+              _securityUpdatedAt = remoteSecTime;
+            });
+            _saveData();
+          }
+        }
+      }
+    } catch (_) {
+      // Offline or timeout: silently fall back to local saved password immediately
+    }
+  }
+
   Future<void> _syncWithCloud({bool silent = false}) async {
     if (_firebaseUrl.trim().isEmpty) {
       if (mounted) {
@@ -1546,7 +1653,6 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
         throw Exception('Upload failed (HTTP ${putRes.statusCode})');
       }
 
-      _hasSyncedOnce = true;
       await _saveData();
       _consecutiveFailures = 0;
       final nowFmt = DateFormat('hh:mm a').format(DateTime.now());
@@ -1670,7 +1776,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                 icon: Icons.admin_panel_settings,
                 color: Colors.blueAccent,
                 onTap: () async {
-                  if (await _authenticateStoreKeeper()) {
+                  if (await _authenticateStoreKeeper(isLogin: true)) {
                     setState(() {
                       _activeRole = 'STORE';
                       _navIndex = 0;
@@ -1723,55 +1829,11 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
     );
   }
 
-  Future<bool> _ensureSecuritySynced() async {
-    if (_firebaseUrl.trim().isEmpty) return true;
-    BuildContext? dlgCtx;
-    if (mounted) {
-      showDialog(
-        context: context,
-        barrierDismissible: false,
-        builder: (c) {
-          dlgCtx = c;
-          return const AlertDialog(
-            content: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                CircularProgressIndicator(),
-                SizedBox(width: 14),
-                Text('Checking latest password...'),
-              ],
-            ),
-          );
-        },
-      );
-      await Future.delayed(Duration.zero);
+  // Instant inside app; fast 2s max security check ONLY on Login
+  Future<bool> _authenticateStoreKeeper({bool isLogin = false}) async {
+    if (isLogin) {
+      unawaited(_quickSyncSecurityOnLogin());
     }
-    try {
-      if (_isSyncing) {
-        int waited = 0;
-        while (_isSyncing && waited < 60) {
-          await Future.delayed(const Duration(milliseconds: 100));
-          waited++;
-        }
-      } else {
-        await _syncWithCloud(silent: true);
-      }
-    } finally {
-      if (dlgCtx != null && dlgCtx!.mounted) {
-        Navigator.pop(dlgCtx!);
-      }
-    }
-    if (!_hasSyncedOnce && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(backgroundColor: Colors.red, content: Text('Connect to Internet once to sync security password from server.')),
-      );
-      return false;
-    }
-    return true;
-  }
-
-  Future<bool> _authenticateStoreKeeper() async {
-    if (!await _ensureSecuritySynced()) return false;
     if (!mounted) return false;
     final pinCtrl = TextEditingController();
     String err = '';
@@ -1930,7 +1992,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
   }
 
   Future<void> _openManagementLoginDialog() async {
-    if (!await _ensureSecuritySynced()) return;
+    unawaited(_quickSyncSecurityOnLogin());
     if (!mounted) return;
     final pinCtrl = TextEditingController();
     String err = '';
@@ -2011,7 +2073,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
   }
 
 // =====================================================================
-// PPE / COVERALL & SHOES HELPER ENGINE (FUZZY SEARCH, COUNTER, EXCEL)
+// PPE / COVERALL & SHOES HELPER ENGINE (FUZZY SEARCH, ITEM TIMER, EXCEL)
 // =====================================================================
 
   bool _isLabourDesignation(String desig) {
@@ -2141,39 +2203,116 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
     return '${parts.join(" ")} ago';
   }
 
+  // Strictly counts ONLY items whose individual status is 'Collected'
   List<String> _getEmployeeLastCollectionHistory(String employeeId, {String? excludeRequestId}) {
-    final collectedList = ppeRequests.where((r) {
+    final list = ppeRequests.where((r) {
       if (r.employeeId != employeeId) return false;
       if (excludeRequestId != null && r.id == excludeRequestId) return false;
-      return r.status == 'Collected' && (r.collectedAt.isNotEmpty || r.receivingDate.isNotEmpty);
+      return r.requestedItemKeys().any((k) => r.statusForKey(k) == 'Collected');
     }).toList();
 
-    if (collectedList.isEmpty) return [];
+    if (list.isEmpty) return [];
 
-    collectedList.sort((a, b) {
+    list.sort((a, b) {
       final da = a.collectedAt.isNotEmpty ? a.collectedAt : a.receivingDate;
       final db = b.collectedAt.isNotEmpty ? b.collectedAt : b.receivingDate;
       return db.compareTo(da);
     });
 
     final Map<String, String> itemLatest = {};
-    for (var r in collectedList) {
-      final cDate = r.collectedAt.isNotEmpty ? r.collectedAt : r.receivingDate;
-      final dur = _formatDurationSince(cDate);
-      final prettyD = _fmtPrettyDate(cDate);
-      void record(String label) {
-        itemLatest.putIfAbsent(label, () => '$label: $prettyD ($dur)');
-      }
+    final Map<String, String> itemLatestDate = {};
 
-      if (r.coverallQty > 0) record('Coverall (${r.coverallSize})');
-      if (r.shoesQty > 0) record('Shoes (${r.shoesSize}${r.isLongShoes ? " Long" : ""})');
-      if (r.helmetQty > 0) record('Safety Helmet');
-      if (r.gogglesQty > 0) record('Safety Goggles');
-      if (r.eebaQty > 0) record('EEBA');
-      if (r.monitorQty > 0) record('H2S Monitor');
+    for (var r in list) {
+      for (var k in r.requestedItemKeys()) {
+        if (r.statusForKey(k) != 'Collected') continue;
+        final cDate = (r.itemCollectedDates[k]?.isNotEmpty == true)
+            ? r.itemCollectedDates[k]!
+            : (r.collectedAt.isNotEmpty ? r.collectedAt : r.receivingDate);
+        if (cDate.isEmpty) continue;
+
+        String label;
+        switch (k) {
+          case 'coverall':
+            label = 'Coverall (${r.coverallSize})';
+            break;
+          case 'shoes':
+            label = 'Shoes (${r.shoesSize}${r.isLongShoes ? " Long" : ""})';
+            break;
+          case 'helmet':
+            label = 'Safety Helmet';
+            break;
+          case 'goggles':
+            label = 'Safety Goggles';
+            break;
+          case 'monitor':
+            label = 'H2S Monitor';
+            break;
+          case 'eeba':
+            label = 'EEBA';
+            break;
+          default:
+            label = k;
+        }
+
+        final groupKey = k;
+        if (!itemLatestDate.containsKey(groupKey) || cDate.compareTo(itemLatestDate[groupKey]!) > 0) {
+          itemLatestDate[groupKey] = cDate;
+          itemLatest[groupKey] = '$label: ${_fmtPrettyDate(cDate)} (${_formatDurationSince(cDate)})';
+        }
+      }
     }
 
     return itemLatest.values.toList();
+  }
+
+  void _recomputePpeRequestOverallStatus(PpeRequest req) {
+    final keys = req.requestedItemKeys();
+    if (keys.isEmpty) return;
+
+    final statuses = keys.map((k) => req.statusForKey(k)).toList();
+    final allNotEligible = statuses.every((s) => s == 'Not Eligible');
+    final anyCollected = statuses.any((s) => s == 'Collected');
+    final anyApproved = statuses.any((s) => s == 'Approved');
+    final anyPending = statuses.any((s) => s == 'Pending');
+
+    if (allNotEligible) {
+      req.status = 'Not Eligible';
+      req.receivingDate = '';
+      req.collectedAt = '';
+    } else if (anyCollected && !anyPending && !anyApproved) {
+      req.status = 'Collected';
+      String latestDate = '';
+      for (var k in keys) {
+        if (req.statusForKey(k) == 'Collected') {
+          final d = req.itemCollectedDates[k] ?? '';
+          if (d.compareTo(latestDate) > 0) latestDate = d;
+        }
+      }
+      if (latestDate.isNotEmpty) {
+        req.collectedAt = latestDate;
+        req.receivingDate = latestDate;
+      }
+    } else if (anyCollected && (anyPending || anyApproved)) {
+      req.status = 'Partial';
+      String latestDate = '';
+      for (var k in keys) {
+        if (req.statusForKey(k) == 'Collected') {
+          final d = req.itemCollectedDates[k] ?? '';
+          if (d.compareTo(latestDate) > 0) latestDate = d;
+        }
+      }
+      if (latestDate.isNotEmpty) {
+        req.collectedAt = latestDate;
+        req.receivingDate = latestDate;
+      }
+    } else if (anyApproved) {
+      req.status = 'Approved';
+      req.collectedAt = '';
+    } else {
+      req.status = 'Pending';
+      req.receivingDate = '';
+      req.collectedAt = '';
+    }
   }
 
   String _formatPpeItemsLine(PpeRequest r) {
@@ -2195,6 +2334,8 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
         return Colors.red.shade700;
       case 'Collected':
         return Colors.green.shade700;
+      case 'Partial':
+        return Colors.purple.shade700;
       default:
         return Colors.orange.shade800;
     }
@@ -2202,7 +2343,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
 
   Future<void> _exportPpeExcelSheet(List<PpeRequest> list) async {
     if (list.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('No PPE requests to export!')));
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('No PPE requests found in selected date range!')));
       return;
     }
     final dir = await _promptFolderSelection();
@@ -2214,7 +2355,14 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
     final sheet = excel['PPE Request'];
 
     final bool hasGoggles = list.any((r) => r.gogglesQty > 0);
-    final bool hasRemarks = list.any((r) => r.remarks.trim().isNotEmpty);
+    final List<String> partialNotes = [];
+    for (var r in list) {
+      final notEligItems = r.requestedItemKeys().where((k) => r.statusForKey(k) == 'Not Eligible').toList();
+      if (notEligItems.isNotEmpty && r.status != 'Not Eligible') {
+        partialNotes.add(r.id);
+      }
+    }
+    final bool hasRemarks = list.any((r) => r.remarks.trim().isNotEmpty) || partialNotes.isNotEmpty;
 
     final List<String> headers = [
       'SRL. NO.',
@@ -2249,7 +2397,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
       11,
       16,
       18,
-      if (hasRemarks) 28,
+      if (hasRemarks) 30,
     ];
 
     for (int c = 0; c < colWidths.length; c++) {
@@ -2265,12 +2413,21 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
     final borderHex = xls.ExcelColor.fromHexString('#475569');
     final blackText = xls.ExcelColor.fromHexString('#000000');
     final redBg = xls.ExcelColor.fromHexString('#DC2626');
+    final softRedBg = xls.ExcelColor.fromHexString('#FCA5A5');
     final whiteText = xls.ExcelColor.fromHexString('#FFFFFF');
     final collectedBg = xls.ExcelColor.fromHexString('#DCE6F1');
     final approvedBg = xls.ExcelColor.fromHexString('#E2EFDA');
     final greenText = xls.ExcelColor.fromHexString('#15803D');
 
     final int recColIdx = headers.indexOf('RECEIVING DATE');
+    final int helmetColIdx = headers.indexOf('SAFETY HELMET');
+    final int coverallColIdx = headers.indexOf('COVERALL');
+    final int coverallSizeColIdx = headers.indexOf('COVERALL SIZE');
+    final int shoesColIdx = headers.indexOf('SAFETY SHOES');
+    final int shoesSizeColIdx = headers.indexOf('SHOES SIZE');
+    final int gogglesColIdx = hasGoggles ? headers.indexOf('SAFETY GOGGLES') : -1;
+    final int eebaColIdx = headers.indexOf('EEBA');
+    final int monitorColIdx = headers.indexOf('MONITOR');
 
     sheet.setRowHeight(0, 30);
     for (int c = 0; c < headers.length; c++) {
@@ -2306,11 +2463,20 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
       String recCellVal = '';
       if (req.status == 'Not Eligible') {
         recCellVal = 'NOT ELIGIBLE';
-      } else if (req.status == 'Collected') {
+      } else if (req.status == 'Collected' || req.status == 'Partial') {
         final d = req.receivingDate.isNotEmpty ? req.receivingDate : req.collectedAt;
         recCellVal = d.isNotEmpty ? _fmtPrettyDate(d) : 'COLLECTED';
       } else if (req.status == 'Approved') {
         recCellVal = req.receivingDate.isNotEmpty ? _fmtPrettyDate(req.receivingDate) : 'APPROVED';
+      }
+
+      final List<String> rowRemarkParts = [];
+      if (req.remarks.trim().isNotEmpty) rowRemarkParts.add(req.remarks.trim().toUpperCase());
+      if (req.status != 'Not Eligible') {
+        final notEligList = req.requestedItemKeys().where((k) => req.statusForKey(k) == 'Not Eligible').map((k) => k.toUpperCase()).toList();
+        if (notEligList.isNotEmpty) {
+          rowRemarkParts.add('${notEligList.join(", ")}: NOT ELIGIBLE');
+        }
       }
 
       final List<String> vals = [
@@ -2328,7 +2494,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
         req.monitorQty > 0 ? _fmtQty(req.monitorQty) : '',
         recCellVal,
         '',
-        if (hasRemarks) req.remarks.toUpperCase(),
+        if (hasRemarks) rowRemarkParts.join(' | '),
       ];
 
       for (int c = 0; c < headers.length; c++) {
@@ -2344,12 +2510,23 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
             cellBg = redBg;
             cellFg = whiteText;
             isBold = true;
-          } else if (req.status == 'Collected') {
+          } else if (req.status == 'Collected' || req.status == 'Partial') {
             cellBg = collectedBg;
             cellFg = blackText;
           } else if (req.status == 'Approved') {
             cellBg = approvedBg;
             cellFg = greenText;
+            isBold = true;
+          }
+        } else {
+          // Highlight individual item cells red if that item was specifically marked Not Eligible
+          if ((c == helmetColIdx && req.helmetQty > 0 && req.statusForKey('helmet') == 'Not Eligible') ||
+              ((c == coverallColIdx || c == coverallSizeColIdx) && req.coverallQty > 0 && req.statusForKey('coverall') == 'Not Eligible') ||
+              ((c == shoesColIdx || c == shoesSizeColIdx) && req.shoesQty > 0 && req.statusForKey('shoes') == 'Not Eligible') ||
+              (gogglesColIdx != -1 && c == gogglesColIdx && req.gogglesQty > 0 && req.statusForKey('goggles') == 'Not Eligible') ||
+              (c == eebaColIdx && req.eebaQty > 0 && req.statusForKey('eeba') == 'Not Eligible') ||
+              (c == monitorColIdx && req.monitorQty > 0 && req.statusForKey('monitor') == 'Not Eligible')) {
+            cellBg = softRedBg;
             isBold = true;
           }
         }
@@ -2425,8 +2602,8 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
         SnackBar(
           content: Text(
             isStorePortal
-                ? 'Pehle "Staff & Workers" tab mein workers ke correct names add karein!'
-                : 'Abhi Store Admin ne Staff & Workers list add nahi ki hai.',
+                ? 'Please add staff/workers in the "Staff & Workers" tab first!'
+                : 'No staff/workers have been added by Store Admin yet.',
           ),
         ),
       );
@@ -2557,7 +2734,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                         decoration: const InputDecoration(
                           prefixIcon: Icon(Icons.person_search),
                           labelText: 'Search Employee / Worker Name *',
-                          hintText: 'Adha ya thoda galat naam likhein — sahi naam aa jayenge...',
+                          hintText: 'Type partial or approximate name to see matching staff...',
                         ),
                         onChanged: (_) => setDState(() {}),
                       ),
@@ -2568,7 +2745,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                         child: suggestions.isEmpty
                             ? const Padding(
                                 padding: EdgeInsets.all(16),
-                                child: Text('Koi milta-julta naam nahi mila. Sahi spelling try karein ya Store List check karein.', style: TextStyle(color: Colors.red, fontSize: 12)),
+                                child: Text('No matching employee found. Please check spelling or Staff & Workers list.', style: TextStyle(color: Colors.red, fontSize: 12)),
                               )
                             : ListView.separated(
                                 shrinkWrap: true,
@@ -2582,7 +2759,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                                     leading: const CircleAvatar(radius: 16, backgroundColor: Color(0xFF0B2545), child: Icon(Icons.person, size: 16, color: Colors.white)),
                                     title: Text(emp.name, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
                                     subtitle: Text(
-                                      'Designation: ${emp.designation}${empHist.isNotEmpty ? "\nLast: ${empHist.first}" : ""}',
+                                      'Designation: ${emp.designation}${empHist.isNotEmpty ? "\nLast Collected: ${empHist.first}" : ""}',
                                       style: const TextStyle(fontSize: 11),
                                     ),
                                     trailing: const Icon(Icons.check_circle_outline, color: Colors.green),
@@ -2708,7 +2885,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                             ),
                           ] else if (selectedEmp != null) ...[
                             const SizedBox(height: 6),
-                            Text('Note: Long Shoes option Labour ke liye available nahi hai.', style: TextStyle(fontSize: 10.5, color: Colors.grey.shade700, fontStyle: FontStyle.italic)),
+                            Text('Note: Long Shoes option is not available for Labour designation.', style: TextStyle(fontSize: 10.5, color: Colors.grey.shade700, fontStyle: FontStyle.italic)),
                           ],
                         ],
                       ),
@@ -2740,7 +2917,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                           return;
                         }
                         if (helmetQty <= 0 && coverallQty <= 0 && shoesQty <= 0 && gogglesQty <= 0 && eebaQty <= 0 && monitorQty <= 0) {
-                          ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(backgroundColor: Colors.red, content: Text('Kam az kam 1 PPE item (Coverall, Shoes, Helmet, Goggles, EEBA, Monitor) select karein!')));
+                          ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(backgroundColor: Colors.red, content: Text('Please select at least 1 PPE item!')));
                           return;
                         }
 
@@ -2761,9 +2938,14 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                             existingReq.eebaQty = eebaQty;
                             existingReq.monitorQty = monitorQty;
                             existingReq.remarks = remarksCtrl.text.trim();
+                            for (var k in existingReq.requestedItemKeys()) {
+                              existingReq.itemStatuses.putIfAbsent(k, () => 'Pending');
+                            }
+                            existingReq.itemStatuses.removeWhere((k, _) => !existingReq.requestedItemKeys().contains(k));
+                            _recomputePpeRequestOverallStatus(existingReq);
                             existingReq.updatedAt = nowIso;
                           } else {
-                            ppeRequests.add(PpeRequest(
+                            final newReq = PpeRequest(
                               id: const Uuid().v4(),
                               requestDate: reqDate,
                               employeeId: selectedEmp!.id,
@@ -2784,7 +2966,11 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                               status: 'Pending',
                               createdAt: nowIso,
                               updatedAt: nowIso,
-                            ));
+                            );
+                            for (var k in newReq.requestedItemKeys()) {
+                              newReq.itemStatuses[k] = 'Pending';
+                            }
+                            ppeRequests.add(newReq);
                           }
                         });
                         _saveData();
@@ -2799,6 +2985,433 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
             );
           },
         ),
+      ),
+    );
+  }
+
+  // Item-by-item PPE Approval, Not Eligible & Collection Dialog
+  void _openPpeItemStatusDialog(PpeRequest req) {
+    final keys = req.requestedItemKeys();
+    final Map<String, String> tempStatuses = {for (var k in keys) k: req.statusForKey(k)};
+    final Map<String, String> tempAppDates = {for (var k in keys) k: req.itemApprovedDates[k] ?? ''};
+    final Map<String, String> tempColDates = {for (var k in keys) k: req.itemCollectedDates[k] ?? ''};
+    String actionDate = req.receivingDate.isNotEmpty
+        ? req.receivingDate
+        : DateFormat('yyyy-MM-dd').format(DateTime.now());
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setDState) => AlertDialog(
+          title: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('Update Item-by-Item Status', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+              Text('${req.employeeName} (${req.designation})', style: const TextStyle(fontSize: 12, color: Colors.blueGrey)),
+            ],
+          ),
+          content: SizedBox(
+            width: 440,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    decoration: BoxDecoration(color: const Color(0xFFEFF6FF), borderRadius: BorderRadius.circular(6)),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text('Action / Collection Date: ${_fmtPrettyDate(actionDate)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5)),
+                        TextButton.icon(
+                          icon: const Icon(Icons.calendar_today, size: 14),
+                          label: const Text('Change', style: TextStyle(fontSize: 11)),
+                          onPressed: () async {
+                            final d = await showDatePicker(context: ctx, initialDate: DateTime.tryParse(actionDate) ?? DateTime.now(), firstDate: DateTime(2020), lastDate: DateTime(2035));
+                            if (d != null) setDState(() => actionDate = DateFormat('yyyy-MM-dd').format(d));
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    children: [
+                      OutlinedButton.icon(
+                        icon: const Icon(Icons.thumb_up_alt_outlined, size: 14, color: Colors.blue),
+                        label: const Text('Approve All Pending', style: TextStyle(fontSize: 11)),
+                        onPressed: () {
+                          setDState(() {
+                            for (var k in keys) {
+                              if (tempStatuses[k] == 'Pending') {
+                                tempStatuses[k] = 'Approved';
+                                tempAppDates[k] = actionDate;
+                              }
+                            }
+                          });
+                        },
+                      ),
+                      ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(backgroundColor: Colors.green.shade700, foregroundColor: Colors.white),
+                        icon: const Icon(Icons.check_circle, size: 14),
+                        label: const Text('Collect Approved Only', style: TextStyle(fontSize: 11)),
+                        onPressed: () {
+                          setDState(() {
+                            for (var k in keys) {
+                              if (tempStatuses[k] == 'Approved') {
+                                tempStatuses[k] = 'Collected';
+                                tempColDates[k] = actionDate;
+                              }
+                            }
+                          });
+                        },
+                      ),
+                    ],
+                  ),
+                  const Divider(height: 14),
+                  ...keys.map((k) {
+                    final st = tempStatuses[k] ?? 'Pending';
+                    final appD = tempAppDates[k] ?? '';
+                    final colD = tempColDates[k] ?? '';
+                    return Container(
+                      margin: const EdgeInsets.only(bottom: 8),
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: Colors.grey.shade50,
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: _ppeStatusColor(st).withOpacity(0.5)),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(req.itemDisplayLabel(k), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5, color: Color(0xFF0B2545))),
+                          if (appD.isNotEmpty || colD.isNotEmpty)
+                            Text(
+                              [
+                                if (appD.isNotEmpty) 'Approved: ${_fmtPrettyDate(appD)}',
+                                if (colD.isNotEmpty && st == 'Collected') 'Collected: ${_fmtPrettyDate(colD)}',
+                              ].join(' | '),
+                              style: const TextStyle(fontSize: 10, color: Colors.black54),
+                            ),
+                          const SizedBox(height: 4),
+                          Wrap(
+                            spacing: 4,
+                            runSpacing: 4,
+                            children: ['Pending', 'Approved', 'Not Eligible', 'Collected'].map((opt) {
+                              final active = (st == opt);
+                              final c = _ppeStatusColor(opt);
+                              return ChoiceChip(
+                                visualDensity: VisualDensity.compact,
+                                label: Text(opt, style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: active ? Colors.white : c)),
+                                selected: active,
+                                selectedColor: c,
+                                backgroundColor: c.withOpacity(0.08),
+                                onSelected: (_) {
+                                  setDState(() {
+                                    tempStatuses[k] = opt;
+                                    if (opt == 'Approved') {
+                                      tempAppDates[k] = actionDate;
+                                      tempColDates[k] = '';
+                                    } else if (opt == 'Collected') {
+                                      if ((tempAppDates[k] ?? '').isEmpty) tempAppDates[k] = actionDate;
+                                      tempColDates[k] = actionDate;
+                                    } else {
+                                      tempColDates[k] = '';
+                                      if (opt == 'Pending') tempAppDates[k] = '';
+                                    }
+                                  });
+                                },
+                              );
+                            }).toList(),
+                          ),
+                        ],
+                      ),
+                    );
+                  }),
+                  const Text(
+                    'Note: Collection duration timer starts ONLY for items marked "Collected". "Not Eligible" items remain recorded in employee history without starting a timer.',
+                    style: TextStyle(fontSize: 10.5, color: Colors.black54, fontStyle: FontStyle.italic),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0B2545), foregroundColor: Colors.white),
+              onPressed: () {
+                setState(() {
+                  req.itemStatuses = tempStatuses;
+                  req.itemApprovedDates = tempAppDates;
+                  req.itemCollectedDates = tempColDates;
+                  _recomputePpeRequestOverallStatus(req);
+                  req.updatedAt = DateTime.now().toIso8601String();
+                });
+                _saveData();
+                _syncWithCloud(silent: true);
+                Navigator.pop(ctx);
+                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Item statuses updated!')));
+              },
+              child: const Text('Save Status'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // Complete Employee Line-by-Line PPE Timeline Screen
+  void _openEmployeePpeTimelineScreen(PpeEmployee emp) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => StatefulBuilder(
+          builder: (ctx, setTState) {
+            final empReqs = ppeRequests.where((r) => r.employeeId == emp.id).toList()
+              ..sort((a, b) => b.requestDate.compareTo(a.requestDate));
+            final activeTimers = _getEmployeeLastCollectionHistory(emp.id);
+
+            return Scaffold(
+              appBar: AppBar(
+                backgroundColor: const Color(0xFF0B2545),
+                foregroundColor: Colors.white,
+                title: Text('${emp.name} — PPE History', style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+              ),
+              body: ListView(
+                padding: const EdgeInsets.all(12),
+                children: [
+                  Card(
+                    color: const Color(0xFF0B2545),
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(emp.name, style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold)),
+                          const SizedBox(height: 2),
+                          Text('Designation: ${emp.designation}  |  Total Requests: ${empReqs.length}', style: const TextStyle(color: Colors.white70, fontSize: 12)),
+                          const Divider(color: Colors.white24, height: 18),
+                          const Text('Current Active Collection Timers:', style: TextStyle(color: Color(0xFFFDE047), fontWeight: FontWeight.bold, fontSize: 12)),
+                          const SizedBox(height: 4),
+                          if (activeTimers.isEmpty)
+                            const Text('No collected PPE items recorded yet.', style: TextStyle(color: Colors.white70, fontSize: 11.5))
+                          else
+                            ...activeTimers.map((t) => Padding(
+                                  padding: const EdgeInsets.only(top: 2),
+                                  child: Text('• $t', style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600)),
+                                )),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  const Text('Complete Line-by-Line Request Timeline:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF0B2545))),
+                  const SizedBox(height: 6),
+                  if (empReqs.isEmpty)
+                    const Card(child: Padding(padding: EdgeInsets.all(20), child: Center(child: Text('No PPE requests recorded for this employee yet.'))))
+                  else
+                    ...empReqs.map((r) {
+                      final stColor = _ppeStatusColor(r.status);
+                      final keys = r.requestedItemKeys();
+                      return Card(
+                        margin: const EdgeInsets.only(bottom: 10),
+                        elevation: 2,
+                        child: Padding(
+                          padding: const EdgeInsets.all(12),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Text('Requested: ${_fmtPrettyDate(r.requestDate)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0B2545))),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                    decoration: BoxDecoration(color: stColor.withOpacity(0.14), borderRadius: BorderRadius.circular(4), border: Border.all(color: stColor)),
+                                    child: Text(r.status.toUpperCase(), style: TextStyle(color: stColor, fontSize: 10, fontWeight: FontWeight.bold)),
+                                  ),
+                                ],
+                              ),
+                              Text('Requested By: ${r.requestedByRole == 'JP' ? r.requestedByJp : 'Store Admin'}', style: const TextStyle(fontSize: 11, color: Colors.black54)),
+                              if (r.remarks.isNotEmpty)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 3),
+                                  child: Text('Remarks: ${r.remarks}', style: const TextStyle(fontSize: 11, color: Colors.blueGrey)),
+                                ),
+                              const Divider(height: 14),
+                              ...keys.map((k) {
+                                final itemSt = r.statusForKey(k);
+                                final c = _ppeStatusColor(itemSt);
+                                final appDate = r.itemApprovedDates[k] ?? '';
+                                final colDate = r.itemCollectedDates[k] ?? '';
+                                final dur = (itemSt == 'Collected' && colDate.isNotEmpty) ? _formatDurationSince(colDate) : '';
+
+                                return Container(
+                                  margin: const EdgeInsets.only(bottom: 6),
+                                  padding: const EdgeInsets.all(8),
+                                  decoration: BoxDecoration(
+                                    color: itemSt == 'Not Eligible' ? Colors.red.shade50 : (itemSt == 'Collected' ? Colors.green.shade50 : Colors.grey.shade50),
+                                    borderRadius: BorderRadius.circular(6),
+                                    border: Border.all(color: c.withOpacity(0.5)),
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Row(
+                                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                        children: [
+                                          Expanded(child: Text(r.itemDisplayLabel(k), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
+                                          Text(itemSt.toUpperCase(), style: TextStyle(fontWeight: FontWeight.bold, fontSize: 10.5, color: c)),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 3),
+                                      Text('• Requested Date: ${_fmtPrettyDate(r.requestDate)}', style: const TextStyle(fontSize: 11)),
+                                      if (appDate.isNotEmpty)
+                                        Text('• Approved Date: ${_fmtPrettyDate(appDate)}', style: const TextStyle(fontSize: 11, color: Colors.blue)),
+                                      if (itemSt == 'Collected' && colDate.isNotEmpty)
+                                        Text('• Collected Date: ${_fmtPrettyDate(colDate)} ($dur)', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.green.shade800)),
+                                      if (itemSt == 'Not Eligible')
+                                        Text('• NOT ELIGIBLE — Item was not issued in this request', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.red.shade800)),
+                                    ],
+                                  ),
+                                );
+                              }),
+                            ],
+                          ),
+                        ),
+                      );
+                    }),
+                ],
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  // Date Range Picker Dialog for PPE Excel Sheet
+  void _openPpeExcelDateRangeDialog() {
+    if (ppeRequests.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('No PPE requests available to export!')));
+      return;
+    }
+
+    String earliest = DateFormat('yyyy-MM-dd').format(DateTime.now());
+    for (var r in ppeRequests) {
+      if (r.requestDate.isNotEmpty && r.requestDate.compareTo(earliest) < 0) {
+        earliest = r.requestDate;
+      }
+    }
+    String fromDate = earliest;
+    String toDate = DateFormat('yyyy-MM-dd').format(DateTime.now());
+    bool allDates = false;
+    bool applyCurrentStatusFilter = false;
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setDState) {
+          final matching = ppeRequests.where((r) {
+            if (!allDates) {
+              if (r.requestDate.compareTo(fromDate) < 0) return false;
+              if (r.requestDate.compareTo(toDate) > 0) return false;
+            }
+            if (applyCurrentStatusFilter) {
+              if (_ppeStatusFilter == 'UNSENT' && r.isSentToHabshan) return false;
+              if (_ppeStatusFilter == 'SENT' && !r.isSentToHabshan) return false;
+              if (_ppeStatusFilter != 'ALL' && _ppeStatusFilter != 'UNSENT' && _ppeStatusFilter != 'SENT' && r.status != _ppeStatusFilter) return false;
+            }
+            return true;
+          }).toList();
+
+          return AlertDialog(
+            title: const Row(
+              children: [
+                Icon(Icons.table_chart, color: Colors.green),
+                SizedBox(width: 8),
+                Expanded(child: Text('Export PPE Excel — Select Dates', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15))),
+              ],
+            ),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
+                  value: allDates,
+                  title: const Text('Export All Dates', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold)),
+                  onChanged: (v) => setDState(() => allDates = v ?? false),
+                ),
+                if (!allDates) ...[
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text('From Date: ${_fmtPrettyDate(fromDate)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                      TextButton.icon(
+                        icon: const Icon(Icons.calendar_today, size: 15),
+                        label: const Text('Select'),
+                        onPressed: () async {
+                          final d = await showDatePicker(context: ctx, initialDate: DateTime.tryParse(fromDate) ?? DateTime.now(), firstDate: DateTime(2020), lastDate: DateTime(2035));
+                          if (d != null) setDState(() => fromDate = DateFormat('yyyy-MM-dd').format(d));
+                        },
+                      ),
+                    ],
+                  ),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text('To Date: ${_fmtPrettyDate(toDate)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                      TextButton.icon(
+                        icon: const Icon(Icons.calendar_today, size: 15),
+                        label: const Text('Select'),
+                        onPressed: () async {
+                          final d = await showDatePicker(context: ctx, initialDate: DateTime.tryParse(toDate) ?? DateTime.now(), firstDate: DateTime(2020), lastDate: DateTime(2035));
+                          if (d != null) setDState(() => toDate = DateFormat('yyyy-MM-dd').format(d));
+                        },
+                      ),
+                    ],
+                  ),
+                ],
+                if (_ppeStatusFilter != 'ALL')
+                  CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    value: applyCurrentStatusFilter,
+                    title: Text('Apply active filter ($_ppeStatusFilter) only', style: const TextStyle(fontSize: 12)),
+                    onChanged: (v) => setDState(() => applyCurrentStatusFilter = v ?? false),
+                  ),
+                const SizedBox(height: 8),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(color: Colors.green.shade50, borderRadius: BorderRadius.circular(6), border: Border.all(color: Colors.green.shade300)),
+                  child: Text('Matching Requests Found: ${matching.length}', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Colors.green.shade900)),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+              ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(backgroundColor: Colors.green.shade800, foregroundColor: Colors.white),
+                icon: const Icon(Icons.download, size: 16),
+                label: Text('Export Excel (${matching.length})'),
+                onPressed: matching.isEmpty
+                    ? null
+                    : () {
+                        Navigator.pop(ctx);
+                        _exportPpeExcelSheet(matching);
+                      },
+              ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -2855,7 +3468,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                     contentPadding: EdgeInsets.zero,
                     dense: true,
                     value: isLabourType,
-                    title: const Text('Labour Type? (Long Shoes option hide rakhein)', style: TextStyle(fontSize: 11)),
+                    title: const Text('Labour Category? (Hide Long Shoes option)', style: TextStyle(fontSize: 11)),
                     onChanged: (v) => setDState(() => isLabourType = v ?? false),
                   ),
                   const Divider(),
@@ -2978,7 +3591,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  'Har line mein ek naam likhein ya paste karein ("Name - Designation" likh sakte hain, warna neeche wali default designation lagegi):',
+                  'Enter or paste one employee per line (optional format: "Name - Designation", otherwise default designation below is used):',
                   style: TextStyle(fontSize: 11, color: Colors.black54),
                 ),
                 const SizedBox(height: 8),
@@ -3126,72 +3739,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
     _syncWithCloud(silent: true);
   }
 
-  void _updatePpeRequestStatus(PpeRequest req, String newStatus) async {
-    final nowDate = DateFormat('yyyy-MM-dd').format(DateTime.now());
-    final nowIso = DateTime.now().toIso8601String();
-
-    if (newStatus == 'Collected') {
-      String pickedRecDate = req.receivingDate.isNotEmpty ? req.receivingDate : nowDate;
-      final confirmed = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => StatefulBuilder(
-          builder: (context, setDState) => AlertDialog(
-            title: const Text('Mark as Collected', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('${req.employeeName} (${req.designation})', style: const TextStyle(fontWeight: FontWeight.bold)),
-                const SizedBox(height: 8),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text('Receiving Date: ${_fmtPrettyDate(pickedRecDate)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
-                    TextButton.icon(
-                      icon: const Icon(Icons.calendar_today, size: 15),
-                      label: const Text('Change'),
-                      onPressed: () async {
-                        final d = await showDatePicker(context: ctx, initialDate: DateTime.tryParse(pickedRecDate) ?? DateTime.now(), firstDate: DateTime(2020), lastDate: DateTime(2035));
-                        if (d != null) setDState(() => pickedRecDate = DateFormat('yyyy-MM-dd').format(d));
-                      },
-                    ),
-                  ],
-                ),
-                const Text('Is date se worker ke dinon ki ginti shuru ho jayegi.', style: TextStyle(fontSize: 11, color: Colors.black54)),
-              ],
-            ),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-              ElevatedButton(
-                style: ElevatedButton.styleFrom(backgroundColor: Colors.green, foregroundColor: Colors.white),
-                onPressed: () => Navigator.pop(ctx, true),
-                child: const Text('Confirm Collected'),
-              ),
-            ],
-          ),
-        ),
-      );
-      if (confirmed != true) return;
-      setState(() {
-        req.status = 'Collected';
-        req.receivingDate = pickedRecDate;
-        req.collectedAt = pickedRecDate;
-        req.updatedAt = nowIso;
-      });
-    } else {
-      setState(() {
-        req.status = newStatus;
-        if (newStatus == 'Pending' || newStatus == 'Not Eligible') {
-          req.receivingDate = '';
-          req.collectedAt = '';
-        }
-        req.updatedAt = nowIso;
-      });
-    }
-    _saveData();
-    _syncWithCloud(silent: true);
-  }
-Widget _buildStorePpeScreen() {
+  Widget _buildStorePpeScreen() {
     final filteredReqs = ppeRequests.reversed.where((r) {
       if (_ppeStatusFilter == 'UNSENT' && r.isSentToHabshan) return false;
       if (_ppeStatusFilter == 'SENT' && !r.isSentToHabshan) return false;
@@ -3204,12 +3752,10 @@ Widget _buildStorePpeScreen() {
       return true;
     }).toList();
 
-    final filteredEmps = ppeEmployees.where((e) {
-      if (_ppeEmpSearch.trim().isEmpty) return true;
-      final q = _ppeEmpSearch.toLowerCase().trim();
-      return e.name.toLowerCase().contains(q) || e.designation.toLowerCase().contains(q);
-    }).toList()
-      ..sort((a, b) => a.name.compareTo(b.name));
+    final empQuery = _ppeEmpSearch.trim();
+    final filteredEmps = _searchPpeEmployees(empQuery);
+    final bool hasExactEmpMatch = empQuery.isEmpty ||
+        ppeEmployees.any((e) => e.name.toLowerCase().contains(empQuery.toLowerCase()) || e.designation.toLowerCase().contains(empQuery.toLowerCase()));
 
     return DefaultTabController(
       length: 2,
@@ -3254,7 +3800,7 @@ Widget _buildStorePpeScreen() {
                               style: ElevatedButton.styleFrom(backgroundColor: Colors.green.shade800, foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10)),
                               icon: const Icon(Icons.table_chart, size: 16),
                               label: const Text('Excel', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
-                              onPressed: () => _exportPpeExcelSheet(filteredReqs.reversed.toList()),
+                              onPressed: _openPpeExcelDateRangeDialog,
                             ),
                             const SizedBox(width: 6),
                             ElevatedButton.icon(
@@ -3265,7 +3811,7 @@ Widget _buildStorePpeScreen() {
                                 final unsent = filteredReqs.where((r) => !r.isSentToHabshan).toList();
                                 final sentList = filteredReqs.where((r) => r.isSentToHabshan).toList();
                                 if (filteredReqs.isEmpty) {
-                                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('List mein koi request maujood nahi hai.')));
+                                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('No requests available in the current list.')));
                                   return;
                                 }
                                 showDialog(
@@ -3273,7 +3819,7 @@ Widget _buildStorePpeScreen() {
                                   builder: (ctx) => AlertDialog(
                                     title: const Text('Lock / Unlock Requests for JPs', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
                                     content: Text(
-                                      'Is list mein:\n• Unlocked (Open): ${unsent.length}\n• Locked (Sent to Habshan): ${sentList.length}\n\nLock karne se JP edit nahi kar sakega. Unlock karne se JP dubara edit kar sakega.',
+                                      'Current list summary:\n• Unlocked (Open): ${unsent.length}\n• Locked (Sent to Habshan): ${sentList.length}\n\nLocking prevents JPs from editing or deleting requests. Unlocking allows JPs to edit again.',
                                       style: const TextStyle(fontSize: 12.5),
                                     ),
                                     actions: [
@@ -3295,7 +3841,7 @@ Widget _buildStorePpeScreen() {
                                             _saveData();
                                             _syncWithCloud(silent: true);
                                             Navigator.pop(ctx);
-                                            ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('${sentList.length} requests Unlocked — ab JPs edit kar sakte hain!')));
+                                            ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('${sentList.length} requests Unlocked — JPs can edit again!')));
                                           },
                                         ),
                                       if (unsent.isNotEmpty)
@@ -3337,6 +3883,7 @@ Widget _buildStorePpeScreen() {
                               ['SENT', 'Locked (Sent)'],
                               ['Pending', 'Pending'],
                               ['Approved', 'Approved'],
+                              ['Partial', 'Partial'],
                               ['Not Eligible', 'Not Eligible'],
                               ['Collected', 'Collected'],
                             ])
@@ -3361,6 +3908,7 @@ Widget _buildStorePpeScreen() {
                                   final r = filteredReqs[idx];
                                   final stColor = _ppeStatusColor(r.status);
                                   final prevHist = _getEmployeeLastCollectionHistory(r.employeeId, excludeRequestId: r.id);
+                                  final keys = r.requestedItemKeys();
 
                                   return Container(
                                     margin: const EdgeInsets.only(bottom: 8),
@@ -3409,11 +3957,30 @@ Widget _buildStorePpeScreen() {
                                               'Req Date: ${_fmtPrettyDate(r.requestDate)}  |  By: ${r.requestedByRole == 'JP' ? r.requestedByJp : 'Store Admin'}${r.receivingDate.isNotEmpty ? '  |  Rec Date: ${_fmtPrettyDate(r.receivingDate)}' : ''}',
                                               style: const TextStyle(fontSize: 11, color: Colors.black54),
                                             ),
-                                            const SizedBox(height: 4),
-                                            Text(_formatPpeItemsLine(r), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.black87)),
+                                            const SizedBox(height: 6),
+                                            Wrap(
+                                              spacing: 6,
+                                              runSpacing: 4,
+                                              children: keys.map((k) {
+                                                final itemSt = r.statusForKey(k);
+                                                final c = _ppeStatusColor(itemSt);
+                                                return Container(
+                                                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                                                  decoration: BoxDecoration(
+                                                    color: c.withOpacity(0.08),
+                                                    borderRadius: BorderRadius.circular(5),
+                                                    border: Border.all(color: c.withOpacity(0.5)),
+                                                  ),
+                                                  child: Text(
+                                                    '${r.itemDisplayLabel(k)}: ${itemSt.toUpperCase()}',
+                                                    style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: c),
+                                                  ),
+                                                );
+                                              }).toList(),
+                                            ),
                                             if (r.remarks.isNotEmpty)
                                               Padding(
-                                                padding: const EdgeInsets.only(top: 3),
+                                                padding: const EdgeInsets.only(top: 4),
                                                 child: Text('Remarks: ${r.remarks}', style: const TextStyle(fontSize: 11, color: Colors.blueGrey)),
                                               ),
                                             if (prevHist.isNotEmpty)
@@ -3429,33 +3996,43 @@ Widget _buildStorePpeScreen() {
                                               ),
                                             const Divider(height: 12),
                                             Wrap(
-                                              spacing: 4,
-                                              runSpacing: 4,
-                                              children: ['Pending', 'Approved', 'Not Eligible', 'Collected'].map((st) {
-                                                final active = (r.status == st);
-                                                final c = _ppeStatusColor(st);
-                                                return ChoiceChip(
-                                                  visualDensity: VisualDensity.compact,
-                                                  label: Text(st, style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: active ? Colors.white : c)),
-                                                  selected: active,
-                                                  selectedColor: c,
-                                                  backgroundColor: c.withOpacity(0.08),
-                                                  onSelected: (_) => _updatePpeRequestStatus(r, st),
-                                                );
-                                              }).toList(),
-                                            ),
-                                            const SizedBox(height: 6),
-                                            Row(
-                                              mainAxisAlignment: MainAxisAlignment.end,
+                                              spacing: 6,
+                                              runSpacing: 6,
+                                              alignment: WrapAlignment.spaceBetween,
+                                              crossAxisAlignment: WrapCrossAlignment.center,
                                               children: [
+                                                ElevatedButton.icon(
+                                                  style: ElevatedButton.styleFrom(
+                                                    backgroundColor: const Color(0xFF0B2545),
+                                                    foregroundColor: Colors.white,
+                                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                                    visualDensity: VisualDensity.compact,
+                                                  ),
+                                                  icon: const Icon(Icons.fact_check, size: 14),
+                                                  label: const Text('Update Item Status', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                                                  onPressed: () => _openPpeItemStatusDialog(r),
+                                                ),
+                                                OutlinedButton.icon(
+                                                  style: OutlinedButton.styleFrom(
+                                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                                    visualDensity: VisualDensity.compact,
+                                                  ),
+                                                  icon: const Icon(Icons.history, size: 14),
+                                                  label: const Text('Timeline', style: TextStyle(fontSize: 11)),
+                                                  onPressed: () {
+                                                    final emp = ppeEmployees.where((e) => e.id == r.employeeId).firstOrNull ??
+                                                        PpeEmployee(id: r.employeeId, name: r.employeeName, designation: r.designation, updatedAt: '');
+                                                    _openEmployeePpeTimelineScreen(emp);
+                                                  },
+                                                ),
                                                 OutlinedButton.icon(
                                                   style: OutlinedButton.styleFrom(
                                                     foregroundColor: r.isSentToHabshan ? Colors.green.shade800 : const Color(0xFF0B2545),
                                                     side: BorderSide(color: r.isSentToHabshan ? Colors.green.shade700 : const Color(0xFF0B2545)),
-                                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                                                     visualDensity: VisualDensity.compact,
                                                   ),
-                                                  icon: Icon(r.isSentToHabshan ? Icons.lock_open : Icons.lock, size: 15),
+                                                  icon: Icon(r.isSentToHabshan ? Icons.lock_open : Icons.lock, size: 14),
                                                   label: Text(r.isSentToHabshan ? 'Unlock' : 'Lock', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
                                                   onPressed: () {
                                                     final nowIso = DateTime.now().toIso8601String();
@@ -3472,12 +4049,11 @@ Widget _buildStorePpeScreen() {
                                                         duration: const Duration(seconds: 2),
                                                         content: Text(willLock
                                                             ? '${r.employeeName} request Locked for JP!'
-                                                            : '${r.employeeName} request Unlocked — ab JP edit kar sakta hai!'),
+                                                            : '${r.employeeName} request Unlocked — JP can edit again!'),
                                                       ),
                                                     );
                                                   },
                                                 ),
-                                                const SizedBox(width: 6),
                                                 IconButton(
                                                   icon: const Icon(Icons.edit, size: 19, color: Colors.blue),
                                                   tooltip: 'Edit Request',
@@ -3516,7 +4092,7 @@ Widget _buildStorePpeScreen() {
                           children: [
                             Expanded(
                               child: TextField(
-                                decoration: const InputDecoration(prefixIcon: Icon(Icons.search, size: 18), hintText: 'Search staff / worker...'),
+                                decoration: const InputDecoration(prefixIcon: Icon(Icons.search, size: 18), hintText: 'Search staff / worker (fuzzy match enabled)...'),
                                 onChanged: (v) => setState(() => _ppeEmpSearch = v),
                               ),
                             ),
@@ -3535,32 +4111,48 @@ Widget _buildStorePpeScreen() {
                           ],
                         ),
                       ),
+                      if (!hasExactEmpMatch && filteredEmps.isNotEmpty)
+                        Container(
+                          width: double.infinity,
+                          margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          decoration: BoxDecoration(color: const Color(0xFFEFF6FF), borderRadius: BorderRadius.circular(6), border: Border.all(color: Colors.blue.shade300)),
+                          child: Text(
+                            'No exact match for "$empQuery". Did you mean one of these employees? (Tap any name to view full PPE timeline)',
+                            style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.blue.shade900),
+                          ),
+                        ),
                       Expanded(
                         child: filteredEmps.isEmpty
-                            ? const Center(child: Text('No Staff/Workers added yet. Tap "Add Worker" or "Bulk Add".'))
+                            ? const Center(child: Text('No matching Staff/Workers found.'))
                             : ListView.builder(
                                 padding: const EdgeInsets.fromLTRB(10, 4, 10, 80),
                                 itemCount: filteredEmps.length,
                                 itemBuilder: (ctx, idx) {
                                   final emp = filteredEmps[idx];
                                   final hist = _getEmployeeLastCollectionHistory(emp.id);
+                                  final reqCount = ppeRequests.where((r) => r.employeeId == emp.id).length;
                                   return Container(
                                     margin: const EdgeInsets.only(bottom: 6),
                                     decoration: _cardTouchStyle(emp.id),
                                     child: ListTile(
-                                      onTap: () => _toggleTouch(emp.id),
+                                      onTap: () {
+                                        _toggleTouch(emp.id);
+                                        _openEmployeePpeTimelineScreen(emp);
+                                      },
                                       leading: CircleAvatar(
                                         backgroundColor: _isLabourDesignation(emp.designation) ? Colors.orange.shade800 : const Color(0xFF0B2545),
                                         child: const Icon(Icons.person, color: Colors.white, size: 18),
                                       ),
                                       title: Text(emp.name, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
                                       subtitle: Text(
-                                        'Designation: ${emp.designation}${hist.isNotEmpty ? "\nLast Collected: ${hist.join(" | ")}" : ""}',
+                                        'Designation: ${emp.designation}  |  Requests: $reqCount${hist.isNotEmpty ? "\nLast Collected: ${hist.join(" | ")}" : "\nTap to view full PPE timeline"}',
                                         style: const TextStyle(fontSize: 11),
                                       ),
                                       trailing: Row(
                                         mainAxisSize: MainAxisSize.min,
                                         children: [
+                                          IconButton(icon: const Icon(Icons.history, size: 18, color: Colors.teal), tooltip: 'View Timeline', onPressed: () => _openEmployeePpeTimelineScreen(emp)),
                                           IconButton(icon: const Icon(Icons.edit, size: 18, color: Colors.blue), onPressed: () => _openAddEditPpeEmployeeDialog(existingEmp: emp)),
                                           IconButton(icon: const Icon(Icons.delete, size: 18, color: Colors.red), onPressed: () => _deletePpeEmployee(emp)),
                                         ],
@@ -3580,6 +4172,7 @@ Widget _buildStorePpeScreen() {
       ),
     );
   }
+
   Widget _buildJpPpeTab() {
     final myPpeReqs = ppeRequests.reversed.where((r) {
       if (r.requestedByRole != 'JP' || r.requestedByJp != _loggedJpName) return false;
@@ -3616,6 +4209,7 @@ Widget _buildStorePpeScreen() {
                       final r = myPpeReqs[idx];
                       final stColor = _ppeStatusColor(r.status);
                       final prevHist = _getEmployeeLastCollectionHistory(r.employeeId, excludeRequestId: r.id);
+                      final keys = r.requestedItemKeys();
 
                       return Container(
                         margin: const EdgeInsets.only(bottom: 8),
@@ -3651,8 +4245,20 @@ Widget _buildStorePpeScreen() {
                               ),
                               const SizedBox(height: 3),
                               Text('Date: ${_fmtPrettyDate(r.requestDate)}${r.receivingDate.isNotEmpty ? "  |  Receiving Date: ${_fmtPrettyDate(r.receivingDate)}" : ""}', style: const TextStyle(fontSize: 11, color: Colors.black54)),
-                              const SizedBox(height: 4),
-                              Text(_formatPpeItemsLine(r), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                              const SizedBox(height: 6),
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 4,
+                                children: keys.map((k) {
+                                  final itemSt = r.statusForKey(k);
+                                  final c = _ppeStatusColor(itemSt);
+                                  return Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                                    decoration: BoxDecoration(color: c.withOpacity(0.08), borderRadius: BorderRadius.circular(5), border: Border.all(color: c.withOpacity(0.5))),
+                                    child: Text('${r.itemDisplayLabel(k)}: ${itemSt.toUpperCase()}', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: c)),
+                                  );
+                                }).toList(),
+                              ),
                               if (r.remarks.isNotEmpty) Text('Remarks: ${r.remarks}', style: const TextStyle(fontSize: 11, color: Colors.blueGrey)),
                               if (prevHist.isNotEmpty)
                                 Padding(
@@ -3801,6 +4407,8 @@ Widget _buildStorePpeScreen() {
                                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                                   Text(line.itemName, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
                                   Text('Previous Balance: ${line.prevStock} ${line.uom}${shortQty > 0 ? " | Short/Pending: ${_fmtQty(shortQty)} ${line.uom}" : ""}', style: TextStyle(fontSize: 10, color: shortQty > 0 ? Colors.red.shade700 : Colors.blueGrey)),
+                                  if (line.itemRemarks.isNotEmpty)
+                                    Text('Details: ${line.itemRemarks}', style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: Color(0xFF0B2545))),
                                 ]),
                               ),
                               Text('Req: ${_fmtQty(line.reqQty)} ${line.uom}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Color(0xFF0B2545))),
@@ -3986,7 +4594,7 @@ Widget _buildStorePpeScreen() {
                 const SizedBox(height: 4),
                 Wrap(spacing: 5, runSpacing: 4, children: purposes.map((p) => ActionChip(label: Text(p, style: const TextStyle(fontSize: 10)), onPressed: () => setSState(() => purposeCtrl.text = p))).toList()),
                 const SizedBox(height: 6),
-                TextField(controller: purposeCtrl, decoration: const InputDecoration(labelText: 'Purpose / Kis Kaam Ke Liye Bheja *', hintText: 'e.g. Motor Repair / Calibration')),
+                TextField(controller: purposeCtrl, decoration: const InputDecoration(labelText: 'Purpose / Work Description *', hintText: 'e.g. Motor Repair / Calibration')),
                 const SizedBox(height: 8),
                 TextField(controller: remarksCtrl, decoration: const InputDecoration(labelText: 'Extra Remarks (Optional)', hintText: 'Any condition or driver note')),
               ],
@@ -4025,12 +4633,14 @@ Widget _buildStorePpeScreen() {
     final Map<String, bool> checkedMap = {};
     final Map<String, TextEditingController> reqQtyCtrls = {};
     final Map<String, TextEditingController> prevStockCtrls = {};
+    final Map<String, TextEditingController> itemRemCtrls = {};
     final Map<String, String> uomMap = {};
 
     for (var catItem in catalog) {
       checkedMap[catItem.id] = false;
       reqQtyCtrls[catItem.id] = TextEditingController(text: '1');
       prevStockCtrls[catItem.id] = TextEditingController(text: _getItemCurrentStock(catItem.id).toString());
+      itemRemCtrls[catItem.id] = TextEditingController();
       uomMap[catItem.id] = catItem.uom;
     }
 
@@ -4042,6 +4652,7 @@ Widget _buildStorePpeScreen() {
         checkedMap[line.itemId] = true;
         reqQtyCtrls.putIfAbsent(line.itemId, () => TextEditingController()).text = line.reqQty.toString();
         prevStockCtrls.putIfAbsent(line.itemId, () => TextEditingController()).text = line.prevStock.toString();
+        itemRemCtrls.putIfAbsent(line.itemId, () => TextEditingController()).text = line.itemRemarks;
         uomMap[line.itemId] = line.uom;
       }
     }
@@ -4245,6 +4856,7 @@ Widget _buildStorePpeScreen() {
                                 final isChecked = checkedMap[item.id] ?? false;
                                 final reqCtrl = reqQtyCtrls[item.id]!;
                                 final prevCtrl = prevStockCtrls[item.id]!;
+                                final itemRemCtrl = itemRemCtrls[item.id]!;
                                 final selectedUom = uomMap[item.id] ?? item.uom;
                                 final prevPend = pendingPrevMap[item.id];
 
@@ -4290,8 +4902,21 @@ Widget _buildStorePpeScreen() {
                                         ),
                                         const SizedBox(height: 4),
                                         Padding(
-                                          padding: const EdgeInsets.only(left: 12, bottom: 2),
+                                          padding: const EdgeInsets.only(left: 12, bottom: 4),
                                           child: Row(children: [const Text('Previous Store Balance: ', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)), SizedBox(width: 82, child: TextField(controller: prevCtrl, keyboardType: const TextInputType.numberWithOptions(decimal: true), textAlign: TextAlign.center, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Colors.blue), decoration: const InputDecoration(isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 6, vertical: 7)))), const SizedBox(width: 6), Text(selectedUom, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold))]),
+                                        ),
+                                        Padding(
+                                          padding: const EdgeInsets.only(left: 12, right: 4, bottom: 2),
+                                          child: TextField(
+                                            controller: itemRemCtrl,
+                                            style: const TextStyle(fontSize: 11.5),
+                                            decoration: const InputDecoration(
+                                              isDense: true,
+                                              labelText: 'Item Details / Remarks (Optional)',
+                                              hintText: 'Enter specification, size, brand, or urgent note',
+                                              contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                            ),
+                                          ),
                                         ),
                                       ],
                                     ],
@@ -4326,7 +4951,15 @@ Widget _buildStorePpeScreen() {
                                           double pStock = double.tryParse(prevStockCtrls[item.id]?.text ?? '0') ?? 0;
                                           if (q > 0) {
                                             double existingRec = isEdit ? (existingReq.items.where((x) => x.itemId == item.id).firstOrNull?.receivedQty ?? 0.0) : 0.0;
-                                            lines.add(RequisitionLine(itemId: item.id, itemName: item.name, uom: uomMap[item.id] ?? item.uom, prevStock: pStock, reqQty: q, receivedQty: existingRec));
+                                            lines.add(RequisitionLine(
+                                              itemId: item.id,
+                                              itemName: item.name,
+                                              uom: uomMap[item.id] ?? item.uom,
+                                              prevStock: pStock,
+                                              reqQty: q,
+                                              receivedQty: existingRec,
+                                              itemRemarks: itemRemCtrls[item.id]?.text.trim() ?? '',
+                                            ));
                                           }
                                         }
                                       }
@@ -4404,6 +5037,8 @@ Widget _buildStorePpeScreen() {
                               children: [
                                 Text(line.itemName, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
                                 Text('Requested: ${line.reqQty} ${line.uom}', style: const TextStyle(fontSize: 11, color: Colors.black54)),
+                                if (line.itemRemarks.isNotEmpty)
+                                  Text('Details: ${line.itemRemarks}', style: const TextStyle(fontSize: 11, color: Color(0xFF0B2545))),
                                 const SizedBox(height: 6),
                                 Row(
                                   children: [
@@ -4520,9 +5155,15 @@ Widget _buildStorePpeScreen() {
         final l = req.items[i];
         final recDate = l.receivedQty > 0 ? _findReceivingDateForLine(req, l) : '';
         final statusStr = _calcCentralLineStatus(req, l);
-        rows.add(['${i + 1}', reqDatePretty, l.itemName.toUpperCase(), '${_fmtQty(l.reqQty)} ${l.uom}', l.receivedQty > 0 ? '${_fmtQty(l.receivedQty)} ${l.uom}' : '', recDate, statusStr]);
+        rows.add(['${i + 1}', reqDatePretty, l.itemName.toUpperCase(), '${_fmtQty(l.reqQty)} ${l.uom}', l.receivedQty > 0 ? '${_fmtQty(l.receivedQty)} ${l.uom}' : '', recDate, l.itemRemarks, statusStr]);
       }
-      sections.add(_ExportSection(title: req.sentItems.isEmpty && req.returnRequests.isEmpty ? '' : 'MATERIAL REQUISITION ITEMS', headers: const ['Sr. No.', 'Requesting Date', 'Item Name', 'Required Qty', 'Receiving Qty', 'Receiving Date', 'Status'], rows: rows, colWidths: const [9, 16, 42, 16, 16, 16, 18], leftAlignCols: const {2}));
+      sections.add(_ExportSection(
+        title: req.sentItems.isEmpty && req.returnRequests.isEmpty ? '' : 'MATERIAL REQUISITION ITEMS',
+        headers: const ['Sr. No.', 'Requesting Date', 'Item Name', 'Required Qty', 'Receiving Qty', 'Receiving Date', 'Details / Remarks', 'Status'],
+        rows: rows,
+        colWidths: const [8, 15, 36, 14, 14, 15, 24, 16],
+        leftAlignCols: const {2, 6},
+      ));
     }
 
     if (req.sentItems.isNotEmpty) {
@@ -6014,7 +6655,7 @@ Widget _buildStorePpeScreen() {
                         children: [
                           Text('Request Date: ${_fmtPrettyDate(reqDate)}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.black54)),
                           const SizedBox(height: 6),
-                          const Text('Kis Date Ke Liye Chahiye? (Required Date - Default Next Day):', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF0B2545))),
+                          const Text('Required By Date (Default: Next Day):', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF0B2545))),
                           const SizedBox(height: 4),
                           Row(
                             children: [
@@ -6127,14 +6768,22 @@ Widget _buildStorePpeScreen() {
                                     ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(backgroundColor: Colors.red, content: Text('Please enter valid Required Date (YYYY-MM-DD).')));
                                     return;
                                   }
-                                  final needDate = DateFormat('yyyy-MM-dd').format(parsedNeedDt);
                                   final List<JpReqLine> lines = [];
                                   for (var item in catalog) {
                                     if (chk[item.id] == true) {
                                       double q = double.tryParse(qCtrls[item.id]?.text ?? '0') ?? 0;
                                       double issued = issuedMap[item.id] ?? 0.0;
                                       if (q < issued) q = issued;
-                                      if (q > 0) lines.add(JpReqLine(itemId: item.id, itemName: item.name, uom: uomMap[item.id] ?? item.uom, reqQty: q, issuedQty: issued, itemRemarks: remCtrls[item.id]?.text.trim() ?? ''));
+                                      if (q > 0) {
+                                        lines.add(JpReqLine(
+                                          itemId: item.id,
+                                          itemName: item.name,
+                                          uom: uomMap[item.id] ?? item.uom,
+                                          reqQty: q,
+                                          issuedQty: issued,
+                                          itemRemarks: remCtrls[item.id]?.text.trim() ?? '',
+                                        ));
+                                      }
                                     }
                                   }
                                   if (lines.isEmpty) {
@@ -6152,7 +6801,15 @@ Widget _buildStorePpeScreen() {
                                       existingReq.status = allFull ? 'Issued' : (anyIssued ? 'Partial' : 'Pending');
                                       existingReq.updatedAt = DateTime.now().toIso8601String();
                                     } else {
-                                      jpRequisitions.add(JpRequisition(id: const Uuid().v4(), reqNo: 'JPREQ-${DateFormat('yyMMdd').format(DateTime.now())}-${jpRequisitions.length + 1}', jpName: _loggedJpName, requestDate: reqDate, requiredByDate: needDate, items: lines, updatedAt: DateTime.now().toIso8601String()));
+                                      jpRequisitions.add(JpRequisition(
+                                        id: const Uuid().v4(),
+                                        reqNo: 'JPREQ-${DateFormat('yyMMdd').format(DateTime.now())}-${jpRequisitions.length + 1}',
+                                        jpName: _loggedJpName,
+                                        requestDate: reqDate,
+                                        requiredByDate: needDate,
+                                        items: lines,
+                                        updatedAt: DateTime.now().toIso8601String(),
+                                      ));
                                     }
                                   });
                                   _saveData();
@@ -6433,14 +7090,14 @@ Widget _buildStorePpeScreen() {
             child: ListTile(
               leading: const Icon(Icons.security, color: Colors.red),
               title: const Text('Default Password (1234) Active!', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Colors.red)),
-              subtitle: const Text('Tap here -> Settings mein ja kar apna password save karein taa ke naye devices par 1234 band ho jaye.'),
+              subtitle: const Text('Tap here to open Settings and update your default password across all devices.'),
               onTap: () => setState(() => _navIndex = 7),
             ),
           ),
         if (pendingJpCount > 0)
           Card(color: Colors.orange.shade100, child: ListTile(leading: const Icon(Icons.notifications_active, color: Colors.deepOrange), title: Text('$pendingJpCount New Site Requisition(s) Pending Review!', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)), subtitle: const Text('Tap "JP Req" tab to review and issue material.'), onTap: () => setState(() => _navIndex = 1))),
         if (pendingPpeCount > 0)
-          Card(color: Colors.blue.shade50, child: ListTile(leading: const Icon(Icons.checkroom, color: Color(0xFF0B2545)), title: Text('$pendingPpeCount PPE / Coverall Request(s) Pending!', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0B2545))), subtitle: const Text('Tap "PPE" tab to export Excel or update status.'), onTap: () => setState(() => _navIndex = 6))),
+          Card(color: Colors.blue.shade50, child: ListTile(leading: const Icon(Icons.checkroom, color: Color(0xFF0B2545)), title: Text('$pendingPpeCount PPE / Coverall Request(s) Pending!', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0B2545))), subtitle: const Text('Tap "PPE" tab to export Excel or update item status.'), onTap: () => setState(() => _navIndex = 6))),
         if (pendingOutCount > 0)
           Card(color: Colors.teal.shade50, child: ListTile(leading: const Icon(Icons.build_circle, color: Colors.teal), title: Text('$pendingOutCount Machine/Tool(s) Sent Out - Pending Return', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)), subtitle: const Text('Tap "Central" tab to track or request their return.'), onTap: () => setState(() => _navIndex = 2))),
         if (overdue.isNotEmpty)
