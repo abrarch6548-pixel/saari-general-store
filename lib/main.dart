@@ -6768,6 +6768,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                                     ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(backgroundColor: Colors.red, content: Text('Please enter valid Required Date (YYYY-MM-DD).')));
                                     return;
                                   }
+                                  final needDate = DateFormat('yyyy-MM-dd').format(parsedNeedDt);
                                   final List<JpReqLine> lines = [];
                                   for (var item in catalog) {
                                     if (chk[item.id] == true) {
