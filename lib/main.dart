@@ -3738,8 +3738,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
     _saveData();
     _syncWithCloud(silent: true);
   }
-
-  Widget _buildStorePpeScreen() {
+Widget _buildStorePpeScreen() {
     final filteredReqs = ppeRequests.reversed.where((r) {
       if (_ppeStatusFilter == 'UNSENT' && r.isSentToHabshan) return false;
       if (_ppeStatusFilter == 'SENT' && !r.isSentToHabshan) return false;
@@ -3756,6 +3755,18 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
     final filteredEmps = _searchPpeEmployees(empQuery);
     final bool hasExactEmpMatch = empQuery.isEmpty ||
         ppeEmployees.any((e) => e.name.toLowerCase().contains(empQuery.toLowerCase()) || e.designation.toLowerCase().contains(empQuery.toLowerCase()));
+
+    final Map<String, List<PpeEmployee>> groupedByTrade = {};
+    for (var emp in filteredEmps) {
+      final trade = emp.designation.trim().isEmpty ? 'UNASSIGNED' : emp.designation.trim().toUpperCase();
+      groupedByTrade.putIfAbsent(trade, () => []).add(emp);
+    }
+    final tradeKeys = groupedByTrade.keys.toList()..sort();
+    if (empQuery.isEmpty) {
+      for (var k in tradeKeys) {
+        groupedByTrade[k]!.sort((a, b) => a.name.compareTo(b.name));
+      }
+    }
 
     return DefaultTabController(
       length: 2,
@@ -4092,7 +4103,7 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                           children: [
                             Expanded(
                               child: TextField(
-                                decoration: const InputDecoration(prefixIcon: Icon(Icons.search, size: 18), hintText: 'Search staff / worker (fuzzy match enabled)...'),
+                                decoration: const InputDecoration(prefixIcon: Icon(Icons.search, size: 18), hintText: 'Search any worker across all trades...'),
                                 onChanged: (v) => setState(() => _ppeEmpSearch = v),
                               ),
                             ),
@@ -4111,6 +4122,20 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                           ],
                         ),
                       ),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              'Trades: ${tradeKeys.length}  |  Total Employees: ${filteredEmps.length}',
+                              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF0B2545)),
+                            ),
+                            if (empQuery.isEmpty && tradeKeys.isNotEmpty)
+                              const Text('Tap any trade to open its workers', style: TextStyle(fontSize: 10.5, color: Colors.black54)),
+                          ],
+                        ),
+                      ),
                       if (!hasExactEmpMatch && filteredEmps.isNotEmpty)
                         Container(
                           width: double.infinity,
@@ -4123,40 +4148,68 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
                           ),
                         ),
                       Expanded(
-                        child: filteredEmps.isEmpty
+                        child: tradeKeys.isEmpty
                             ? const Center(child: Text('No matching Staff/Workers found.'))
                             : ListView.builder(
                                 padding: const EdgeInsets.fromLTRB(10, 4, 10, 80),
-                                itemCount: filteredEmps.length,
-                                itemBuilder: (ctx, idx) {
-                                  final emp = filteredEmps[idx];
-                                  final hist = _getEmployeeLastCollectionHistory(emp.id);
-                                  final reqCount = ppeRequests.where((r) => r.employeeId == emp.id).length;
-                                  return Container(
-                                    margin: const EdgeInsets.only(bottom: 6),
-                                    decoration: _cardTouchStyle(emp.id),
-                                    child: ListTile(
-                                      onTap: () {
-                                        _toggleTouch(emp.id);
-                                        _openEmployeePpeTimelineScreen(emp);
-                                      },
+                                itemCount: tradeKeys.length,
+                                itemBuilder: (ctx, tIdx) {
+                                  final trade = tradeKeys[tIdx];
+                                  final tradeEmps = groupedByTrade[trade]!;
+                                  final isLabour = _isLabourDesignation(trade);
+
+                                  return Card(
+                                    margin: const EdgeInsets.only(bottom: 8),
+                                    elevation: 1.5,
+                                    child: ExpansionTile(
+                                      key: ValueKey('ppe_trade_${trade}_${empQuery.isNotEmpty}'),
+                                      initiallyExpanded: empQuery.isNotEmpty,
                                       leading: CircleAvatar(
-                                        backgroundColor: _isLabourDesignation(emp.designation) ? Colors.orange.shade800 : const Color(0xFF0B2545),
-                                        child: const Icon(Icons.person, color: Colors.white, size: 18),
+                                        backgroundColor: isLabour ? Colors.orange.shade800 : const Color(0xFF0B2545),
+                                        radius: 18,
+                                        child: Text(
+                                          '${tradeEmps.length}',
+                                          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12),
+                                        ),
                                       ),
-                                      title: Text(emp.name, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                                      title: Text(trade, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5, color: Color(0xFF0B2545))),
                                       subtitle: Text(
-                                        'Designation: ${emp.designation}  |  Requests: $reqCount${hist.isNotEmpty ? "\nLast Collected: ${hist.join(" | ")}" : "\nTap to view full PPE timeline"}',
-                                        style: const TextStyle(fontSize: 11),
+                                        '${tradeEmps.length} ${tradeEmps.length == 1 ? "Employee" : "Employees"}${isLabour ? " • Normal Shoes Only" : ""}',
+                                        style: const TextStyle(fontSize: 11, color: Colors.black54),
                                       ),
-                                      trailing: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          IconButton(icon: const Icon(Icons.history, size: 18, color: Colors.teal), tooltip: 'View Timeline', onPressed: () => _openEmployeePpeTimelineScreen(emp)),
-                                          IconButton(icon: const Icon(Icons.edit, size: 18, color: Colors.blue), onPressed: () => _openAddEditPpeEmployeeDialog(existingEmp: emp)),
-                                          IconButton(icon: const Icon(Icons.delete, size: 18, color: Colors.red), onPressed: () => _deletePpeEmployee(emp)),
-                                        ],
-                                      ),
+                                      children: tradeEmps.map((emp) {
+                                        final hist = _getEmployeeLastCollectionHistory(emp.id);
+                                        final reqCount = ppeRequests.where((r) => r.employeeId == emp.id).length;
+                                        return Container(
+                                          margin: const EdgeInsets.fromLTRB(8, 0, 8, 6),
+                                          decoration: _cardTouchStyle(emp.id),
+                                          child: ListTile(
+                                            dense: true,
+                                            onTap: () {
+                                              _toggleTouch(emp.id);
+                                              _openEmployeePpeTimelineScreen(emp);
+                                            },
+                                            leading: CircleAvatar(
+                                              radius: 15,
+                                              backgroundColor: isLabour ? Colors.orange.shade100 : Colors.blue.shade50,
+                                              child: Icon(Icons.person, size: 17, color: isLabour ? Colors.orange.shade900 : const Color(0xFF0B2545)),
+                                            ),
+                                            title: Text(emp.name, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5)),
+                                            subtitle: Text(
+                                              'Requests: $reqCount${hist.isNotEmpty ? "\nLast Collected: ${hist.join(" | ")}" : "  |  Tap to view PPE timeline"}',
+                                              style: const TextStyle(fontSize: 10.5),
+                                            ),
+                                            trailing: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                IconButton(icon: const Icon(Icons.history, size: 18, color: Colors.teal), tooltip: 'View Timeline', onPressed: () => _openEmployeePpeTimelineScreen(emp)),
+                                                IconButton(icon: const Icon(Icons.edit, size: 18, color: Colors.blue), onPressed: () => _openAddEditPpeEmployeeDialog(existingEmp: emp)),
+                                                IconButton(icon: const Icon(Icons.delete, size: 18, color: Colors.red), onPressed: () => _deletePpeEmployee(emp)),
+                                              ],
+                                            ),
+                                          ),
+                                        );
+                                      }).toList(),
                                     ),
                                   );
                                 },
@@ -4172,7 +4225,6 @@ class _MainStoreScreenState extends State<MainStoreScreen> {
       ),
     );
   }
-
   Widget _buildJpPpeTab() {
     final myPpeReqs = ppeRequests.reversed.where((r) {
       if (r.requestedByRole != 'JP' || r.requestedByJp != _loggedJpName) return false;
